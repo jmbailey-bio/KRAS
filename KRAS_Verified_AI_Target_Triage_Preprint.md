@@ -2,7 +2,7 @@
 
 **Author:** Jacob M. Bailey, Independent Researcher  
 **Correspondence:** jacob.michael.bailey@gmail.com | **ORCID:** [0009-0000-6433-5772](https://orcid.org/0009-0000-6433-5772)  
-**Repository:** [https://github.com/jmbailey-bio/KRAS](https://github.com/jmbailey-bio/KRAS) | **Date:** December 6, 2026  
+**Preprint DOI:** [10.5281/zenodo.24914126](https://doi.org/10.5281/zenodo.24914126) | **Repository:** [https://github.com/jmbailey-bio/KRAS](https://github.com/jmbailey-bio/KRAS) | **Date:** December 6, 2026  
 **Target Identifiers:** `KRAS` (`ENSG00000133703`, UniProt `P01116`, GTPase KRas)  
 **Keywords:** KRAS G12C, KRAS G12D, Pan-KRAS, Sotorasib, Adagrasib, Divarasib, Daraxonrasib (RMC-6236), Zoldonrasib (RMC-9805), Setidegrasib (ASP3082), BI-2493, CellGemma Audit, Broad DepMap, OpenFDA FAERS Duplicate Forensics, Post-IO Hepatotoxicity, Switch-II Resistance, PROTAC
 

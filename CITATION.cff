@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use this preprint, code, or datasets, please cite it as below."
+title: "Multi-Modal Target-Triage Audit of Oncogenic KRAS in NSCLC and Colorectal Cancer: Refuting AI-Predicted Proliferative Escape, Cross-Manufacturer FAERS Duplicate Forensics, and In-Silico Pan-KRAS PROTAC Blueprints"
+authors:
+  - family-names: "Bailey"
+    given-names: "Jacob M."
+    orcid: "https://orcid.org/0009-0000-6433-5772"
+    affiliation: "Independent Researcher"
+    email: "jacob.michael.bailey@gmail.com"
+date-released: 2026-12-06
+version: "1.0.0"
+doi: "10.5281/zenodo.24914126"
+url: "https://github.com/jmbailey-bio/KRAS"
+repository-code: "https://github.com/jmbailey-bio/KRAS"
+license: "MIT"
