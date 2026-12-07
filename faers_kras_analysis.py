@@ -474,6 +474,7 @@ def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
         has_cetux = has_panit = has_steroid = False
         death = hosp = lt = False
         soto_starts, soto_ends, ada_starts, ada_ends = [], [], [], []
+        soto_courses, ada_courses, io_courses = [], [], []
         io_starts, io_ends, rec_dts = [], [], []
         soto_inds, ada_inds = Counter(), Counter()
         dup_ids = set()
@@ -524,6 +525,8 @@ def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
                             soto_starts.append(sd)
                         if ed:
                             soto_ends.append(ed)
+                        if sd or ed:
+                            soto_courses.append((sd, ed))
                 if "adagrasib" in gn:
                     ada_any = True
                     if ch == "1":
@@ -538,12 +541,16 @@ def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
                             ada_starts.append(sd)
                         if ed:
                             ada_ends.append(ed)
+                        if sd or ed:
+                            ada_courses.append((sd, ed))
                 if any(io in gn for io in IO_NAMES):
                     has_io = True
                     if sd:
                         io_starts.append(sd)
                     if ed:
                         io_ends.append(ed)
+                    if sd or ed:
+                        io_courses.append((sd, ed))
                 if any(p in gn for p in PPI_H2_NAMES):
                     has_ppi = True
                 if any(q in gn for q in QTC_DRUG_NAMES):
@@ -589,6 +596,9 @@ def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
             "ada_end": max(ada_ends) if ada_ends else None,
             "io_start": min(io_starts) if io_starts else None,
             "io_end": max(io_ends) if io_ends else None,
+            "soto_courses": sorted(set(soto_courses), key=lambda x: (x[0] or datetime.min, x[1] or datetime.min)),
+            "ada_courses": sorted(set(ada_courses), key=lambda x: (x[0] or datetime.min, x[1] or datetime.min)),
+            "io_courses": sorted(set(io_courses), key=lambda x: (x[0] or datetime.min, x[1] or datetime.min)),
             "rec_dt": min(rec_dts) if rec_dts else None,
             "soto_inds": dict(soto_inds),
             "ada_inds": dict(ada_inds),
@@ -628,31 +638,64 @@ def verify_dedup_order_invariance(records: list[dict], expected_patients: list[d
     }
 
 
-def classify_io_timing(st, en, io_start, io_end) -> tuple[str, int | None]:
-    """Strictly separate dated prior IO, confirmed overlapping exposure, post-KRASi IO, and missing-stop-date indeterminate cases."""
-    # (i) Dated prior IO: IO stopped on or before KRASi started
-    if st and io_end and io_end <= st:
-        gap = (st - io_end).days
-        return ("seq_le90d" if gap <= 90 else "seq_gt90d"), gap
-    # (iii) KRASi stopped strictly before IO started (post-KRASi IO)
-    if en and io_start and en < io_start:
-        return "post_krasi", None
-    # (ii) Confirmed concurrent/overlapping exposure: proven shared calendar date in both dated intervals
-    if st and (
-        (io_start and io_start == st)
-        or (io_start and io_end and io_start <= st <= io_end)
-        or (en and io_start and st <= io_start <= en)
-        or (en and io_end and st <= io_end <= en)
-    ):
-        return "confirmed_concurrent", None
-    # (iv) IO started before KRASi with missing IO stop date (indeterminate prior washout vs overlap)
-    if st and io_start and io_end is None and io_start < st:
-        return "prior_missing_io_stop", None
-    # (v) KRASi started before IO with missing KRASi stop date (indeterminate overlap vs post-KRASi)
-    if st and en is None and ((io_start and io_start > st) or (io_start is None and io_end and io_end > st)):
-        return "after_start_missing_krasi_stop", None
-    # (vi) Undated / insufficient dates
+def _coalesce_courses(courses: list[tuple]) -> list[tuple]:
+    """Drop redundant open-ended (ks, None) duplicate entries when a dated (ks, ke) exists for the same start date."""
+    starts_with_end = {ks for ks, ke in courses if ks is not None and ke is not None}
+    return [(ks, ke) for ks, ke in courses if not (ks in starts_with_end and ke is None)]
+
+
+def classify_io_timing_courses(kras_courses: list[tuple], io_courses: list[tuple]) -> tuple[str, int | None]:
+    """Per-course IO vs KRASi timing classifier avoiding false overlap across separated multi-course therapies (e.g., report 25368666, 25406643)."""
+    kras_courses = _coalesce_courses(kras_courses)
+    io_courses = _coalesce_courses(io_courses)
+    if not kras_courses or not io_courses:
+        return "undated", None
+
+    # First check whether ANY individual KRASi course and IO course share a confirmed overlapping calendar date.
+    for ks, ke in kras_courses:
+        for is_, ie in io_courses:
+            if ks and (
+                (is_ and is_ == ks)
+                or (is_ and ie and is_ <= ks <= ie)
+                or (ke and is_ and ks <= is_ <= ke)
+                or (ke and ie and ks <= ie <= ke)
+            ):
+                return "confirmed_concurrent", None
+
+    # Next check for any confirmed dated prior-IO exposure (IO stopped on or before a KRASi course started).
+    prior_gaps = []
+    for ks, _ke in kras_courses:
+        for _is, ie in io_courses:
+            if ks and ie and ie <= ks:
+                prior_gaps.append((ks - ie).days)
+    if prior_gaps:
+        min_gap = min(prior_gaps)
+        return ("seq_le90d" if min_gap <= 90 else "seq_gt90d"), min_gap
+
+    # Next check for IO started before KRASi with missing IO stop date.
+    for ks, _ke in kras_courses:
+        for is_, ie in io_courses:
+            if ks and is_ and ie is None and is_ < ks:
+                return "prior_missing_io_stop", None
+
+    # Next check for KRASi started before IO with missing KRASi stop date.
+    for ks, ke in kras_courses:
+        for is_, ie in io_courses:
+            if ks and ke is None and ((is_ and is_ > ks) or (is_ is None and ie and ie > ks)):
+                return "after_start_missing_krasi_stop", None
+
+    # Finally check for post-KRASi IO (KRASi stopped strictly before IO started, with no subsequent post-IO KRASi course).
+    for _ks, ke in kras_courses:
+        for is_, _ie in io_courses:
+            if ke and is_ and ke < is_:
+                return "post_krasi", None
+
     return "undated", None
+
+
+def classify_io_timing(st, en, io_start, io_end) -> tuple[str, int | None]:
+    """Single-interval compatibility wrapper around classify_io_timing_courses."""
+    return classify_io_timing_courses([(st, en)] if (st or en) else [], [(io_start, io_end)] if (io_start or io_end) else [])
 
 
 def summarize_patient_series(label: str, drug_name: str, group: list[dict]) -> dict:
@@ -687,7 +730,8 @@ def summarize_patient_series(label: str, drug_name: str, group: list[dict]) -> d
                 if 0 <= delta <= 1825:
                     durations.append(delta)
         if p["has_io"]:
-            cat, gap = classify_io_timing(st, en, p["io_start"], p["io_end"])
+            k_courses = p["soto_courses"] if drug_name == "sotorasib" else p["ada_courses"]
+            cat, gap = classify_io_timing_courses(k_courses, p["io_courses"])
             if cat == "seq_le90d":
                 seq_le90 += 1
                 io_gaps.append(gap)
