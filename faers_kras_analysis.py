@@ -1,6 +1,17 @@
-"""Global, strictly NSCLC-stratified, real-world DDI, deduplicated case-level, and full-text 2026 FDA-label OpenFDA FAERS audit for KRAS G12C and comparator NSCLC therapies."""
+"""Fail-fast OpenFDA FAERS pharmacovigilance audit for KRAS G12C and NSCLC comparators:
+1. 6-drug Global & NSCLC-stratified OpenFDA API report-level active-comparator matrix (explicitly disclosing flattened-array report-level scope).
+2. Complete raw JSON download of ALL sotorasib and adagrasib FAERS reports enabling:
+   - Strict patient.drug[] entry-level suspect filtering (drugcharacterization == '1' bound directly to target drug entry)
+   - Strict entry-level indication binding (NSCLC and CRC)
+   - Graph Union-Find patient/case-level deduplication collapsing reportduplicate.duplicatenumb/companynumb chains AND identical demographic/date/PT fingerprints
+   - Strictly disjoint head-to-head comparator arms (programmatically asserting zero shared patient clusters)
+   - Dated sequential IO -> KRASi exposure auditing (IO stop <= KRASi start, <=90d vs >90d, vs undated co-reports)
+   - Before-vs-after duplicate-forensics sensitivity table demonstrating collapse of artifactual DDIs (Adagrasib+IO ILD, Adagrasib+QTc)
+   - Verbatim 2026 FDA labeling cross-check (LUMAKRAS Nov 3, 2026; KRAZATI Aug 31, 2026 with Sep 1, 2026 CRC withdrawal).
+"""
 
 import csv
+import gzip
 import json
 import math
 import statistics
@@ -8,7 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -53,7 +64,7 @@ AE_CLUSTERS = {
         "AUTOIMMUNE HEPATITIS",
         "IMMUNE-MEDIATED HEPATITIS",
     ],
-    "Severe_Liver_Failure": [
+    "Hepatotoxicity_DILI_Cluster": [
         "DRUG-INDUCED LIVER INJURY",
         "HEPATIC FAILURE",
         "ACUTE HEPATIC FAILURE",
@@ -65,6 +76,14 @@ AE_CLUSTERS = {
         "CHOLESTATIC LIVER INJURY",
         "IMMUNE-MEDIATED HEPATITIS",
         "AUTOIMMUNE HEPATITIS",
+    ],
+    "Hepatic_Failure_Necrosis": [
+        "HEPATIC FAILURE",
+        "ACUTE HEPATIC FAILURE",
+        "FULMINANT HEPATITIS",
+        "HEPATIC ENCEPHALOPATHY",
+        "HEPATIC NECROSIS",
+        "SUBACUTE HEPATIC FAILURE",
     ],
     "Pneumonitis_ILD": [
         "PNEUMONITIS",
@@ -99,7 +118,7 @@ AE_CLUSTERS = {
         "NEPHRITIS",
         "TUBULOINTERSTITIAL NEPHRITIS",
     ],
-    "Severe_Rash_SCAR": [
+    "Cutaneous_SCAR_Cluster": [
         "RASH",
         "RASH MACULO-PAPULAR",
         "RASH PRURITIC",
@@ -112,6 +131,8 @@ AE_CLUSTERS = {
     ],
 }
 
+AE_SETS = {k: set(v) for k, v in AE_CLUSTERS.items()}
+
 NSCLC_IND = (
     'patient.drug.drugindication:"non-small cell lung" OR '
     'patient.drug.drugindication:"lung adenocarcinoma" OR '
@@ -120,43 +141,17 @@ NSCLC_IND = (
 )
 
 NSCLC_SUBSTRS = ("non-small cell lung", "lung adenocarcinoma", "lung neoplasm", "nsclc")
+CRC_SUBSTRS   = ("colorectal", "colon", "rectal", "large intestine", "bowel")
 
-IO_Q = (
-    'patient.drug.openfda.generic_name:"pembrolizumab" OR '
-    'patient.drug.openfda.generic_name:"nivolumab" OR '
-    'patient.drug.openfda.generic_name:"atezolizumab" OR '
-    'patient.drug.openfda.generic_name:"durvalumab"'
+IO_NAMES = ("pembrolizumab", "nivolumab", "atezolizumab", "durvalumab")
+PPI_H2_NAMES = ("omeprazole", "pantoprazole", "esomeprazole", "lansoprazole", "rabeprazole", "famotidine")
+QTC_DRUG_NAMES = (
+    "ondansetron", "amiodarone", "levofloxacin", "moxifloxacin", "azithromycin",
+    "clarithromycin", "haloperidol", "citalopram", "escitalopram", "fluconazole",
+    "posaconazole", "voriconazole", "sotalol", "methadone",
 )
-
-PPI_H2_Q = (
-    'patient.drug.openfda.generic_name:"omeprazole" OR '
-    'patient.drug.openfda.generic_name:"pantoprazole" OR '
-    'patient.drug.openfda.generic_name:"esomeprazole" OR '
-    'patient.drug.openfda.generic_name:"lansoprazole" OR '
-    'patient.drug.openfda.generic_name:"rabeprazole" OR '
-    'patient.drug.openfda.generic_name:"famotidine"'
-)
-
-QTC_DRUG_Q = (
-    'patient.drug.openfda.generic_name:"ondansetron" OR '
-    'patient.drug.openfda.generic_name:"amiodarone" OR '
-    'patient.drug.openfda.generic_name:"levofloxacin" OR '
-    'patient.drug.openfda.generic_name:"moxifloxacin" OR '
-    'patient.drug.openfda.generic_name:"azithromycin" OR '
-    'patient.drug.openfda.generic_name:"clarithromycin" OR '
-    'patient.drug.openfda.generic_name:"haloperidol" OR '
-    'patient.drug.openfda.generic_name:"citalopram" OR '
-    'patient.drug.openfda.generic_name:"escitalopram" OR '
-    'patient.drug.openfda.generic_name:"fluconazole" OR '
-    'patient.drug.openfda.generic_name:"posaconazole" OR '
-    'patient.drug.openfda.generic_name:"voriconazole" OR '
-    'patient.drug.openfda.generic_name:"sotalol" OR '
-    'patient.drug.openfda.generic_name:"methadone"'
-)
-
-CETUX_Q = 'patient.drug.openfda.generic_name:"cetuximab"'
-PANIT_Q = 'patient.drug.openfda.generic_name:"panitumumab"'
 STEROID_TERMS = ("dexamethasone", "prednisone", "prednisolone", "methylprednisolone", "hydrocortisone")
+INEFF_PTS = {"DRUG INEFFECTIVE", "DISEASE PROGRESSION"}
 
 COUNT_CACHE_PATH = CACHE_DIR / "counts_cache.json"
 COUNT_CACHE = json.loads(COUNT_CACHE_PATH.read_text(encoding="utf-8")) if COUNT_CACHE_PATH.exists() else {}
@@ -167,13 +162,20 @@ def save_count_cache():
 
 
 def fetch_json(url: str, retries: int = 5):
-    """Fail-fast OpenFDA JSON fetcher: ONLY HTTP 404 code=='NOT_FOUND' with 'No matches found' returns 0."""
+    """Fail-fast OpenFDA JSON fetcher: rejects HTTP-200 error objects and null meta; ONLY HTTP 404 NOT_FOUND/'No matches found' returns 0."""
     last_err = None
     for attempt in range(retries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "jmbailey-bio-kras/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "jmbailey-bio-kras/1.2"})
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.loads(r.read().decode("utf-8"))
+                d = json.loads(r.read().decode("utf-8"))
+            if not isinstance(d, dict):
+                raise RuntimeError(f"Non-dict JSON payload from OpenFDA for {url}")
+            if "error" in d:
+                raise RuntimeError(f"HTTP-200 OpenFDA error payload for {url}: {d['error']}")
+            if d.get("meta") is None or not isinstance(d.get("meta"), dict):
+                raise RuntimeError(f"Missing/null meta in OpenFDA payload for {url}")
+            return d
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 body = ""
@@ -202,7 +204,6 @@ def fetch_json(url: str, retries: int = 5):
 
 
 def build_lucene(pos_terms: list[str], neg_term: str | None = None) -> str:
-    """Safely join positive clauses with AND and append any exclusion strictly as trailing AND NOT (...)."""
     q = " AND ".join(f"({t})" for t in pos_terms if t)
     if neg_term:
         q = f"{q} AND NOT ({neg_term})"
@@ -213,13 +214,10 @@ def faers_count(search_q: str | None) -> int:
     key = search_q if search_q is not None else "__ALL__"
     if key in COUNT_CACHE:
         return int(COUNT_CACHE[key])
-    if search_q is None:
-        url = f"{API_EVENT}?limit=1"
-    else:
-        url = f"{API_EVENT}?search={urllib.parse.quote(search_q)}&limit=1"
+    url = f"{API_EVENT}?limit=1" if search_q is None else f"{API_EVENT}?search={urllib.parse.quote(search_q)}&limit=1"
     d = fetch_json(url)
     time.sleep(0.16)
-    meta_res = d.get("meta", {}).get("results") if isinstance(d, dict) else None
+    meta_res = d.get("meta", {}).get("results")
     if not isinstance(meta_res, dict) or not isinstance(meta_res.get("total"), int):
         raise RuntimeError(f"Missing meta.results.total in OpenFDA response for {url}: {str(d)[:200]}")
     val = int(meta_res["total"])
@@ -231,7 +229,8 @@ def ae_expr(pts: list[str]) -> str:
     return " OR ".join(f'patient.reaction.reactionmeddrapt.exact:"{pt}"' for pt in pts)
 
 
-def suspect_q(drug_q: str) -> str:
+def report_any_role_q(drug_q: str) -> str:
+    """Explicit API report-level co-occurrence query (OpenFDA flattens patient.drug[] arrays so drugcharacterization cannot bind per-entry via search API alone)."""
     return f"({drug_q}) AND patient.drug.drugcharacterization:1"
 
 
@@ -252,146 +251,425 @@ def ror_ci(a: int, b: int, c: int, d: int):
 
 
 def fisher_or_ci(a: int, b: int, c: int, d: int):
+    """Return Haldane-Anscombe 0.5 continuity-corrected OR (when any cell=0), exact uncorrected sample OR (or 'inf'), Woolf/Wald 95% CI, and exact two-sided Fisher p."""
     _, pval = fisher_exact([[a, b], [c, d]], alternative="two-sided")
     aa, bb, cc, dd = float(a), float(b), float(c), float(d)
+    if (b == 0 or c == 0) and a > 0 and d > 0:
+        uncorr = "inf"
+    elif b * c == 0:
+        uncorr = "0.00"
+    else:
+        uncorr = f"{(aa * dd) / (bb * cc):.2f}"
+    corrected = 0
     if min(aa, bb, cc, dd) == 0:
         aa += 0.5
         bb += 0.5
         cc += 0.5
         dd += 0.5
+        corrected = 1
     odds = (aa * dd) / (bb * cc)
     se = math.sqrt(1.0 / aa + 1.0 / bb + 1.0 / cc + 1.0 / dd)
     lo = math.exp(math.log(odds) - 1.96 * se)
     hi = math.exp(math.log(odds) + 1.96 * se)
-    return round(odds, 2), round(lo, 2), round(hi, 2), float(pval)
+    return round(odds, 2), uncorr, round(lo, 2), round(hi, 2), float(pval), corrected
 
 
 def parse_fda_date(s: str | None):
-    if not s or len(s) != 8 or not s.isdigit():
+    if not s or len(str(s)) != 8 or not str(s).isdigit():
         return None
     try:
-        return datetime.strptime(s, "%Y%m%d")
+        return datetime.strptime(str(s), "%Y%m%d")
     except ValueError:
         return None
 
 
-def fetch_dedup_cases(search_q: str, max_records: int = 400):
-    seen = {}
-    skip = 0
-    while skip < max_records:
-        url = f"{API_EVENT}?search={urllib.parse.quote(search_q)}&limit=100&skip={skip}"
-        d = fetch_json(url)
-        time.sleep(0.16)
+def norm_age_years(pat: dict) -> str:
+    age = pat.get("patientonsetage")
+    unit = str(pat.get("patientonsetageunit") or "")
+    if not age:
+        return ""
+    try:
+        v = float(age)
+    except ValueError:
+        return ""
+    if unit == "801":
+        return str(int(round(v)))
+    if unit == "800":
+        return str(int(round(v * 10)))
+    if unit == "802":
+        return str(int(round(v / 12.0)))
+    if unit == "804":
+        return str(int(round(v / 365.25)))
+    return str(int(round(v)))
+
+
+def norm_weight_kg(pat: dict) -> str:
+    w = pat.get("patientweight")
+    if not w:
+        return ""
+    try:
+        return str(int(round(float(w))))
+    except ValueError:
+        return ""
+
+
+def download_all_drug_reports(drug: str) -> list[dict]:
+    """Download and gzip-cache 100% of OpenFDA FAERS JSON reports mentioning `drug` (fail-fast pagination)."""
+    out_p = CACHE_DIR / f"{drug}_all_reports.json.gz"
+    if out_p.exists():
+        return json.loads(gzip.decompress(out_p.read_bytes()).decode("utf-8"))
+    q = f'patient.drug.openfda.generic_name:"{drug}"'
+    first = fetch_json(f"{API_EVENT}?search={urllib.parse.quote(q)}&limit=1")
+    total = int(first["meta"]["results"]["total"])
+    if total > 25000:
+        raise RuntimeError(f"Drug {drug} has {total} > 25000 reports; exceeds OpenFDA skip cap")
+    all_recs = []
+    for skip in range(0, total, 100):
+        d = fetch_json(f"{API_EVENT}?search={urllib.parse.quote(q)}&limit=100&skip={skip}")
         res = d.get("results") or []
-        if not res:
-            break
-        for rec in res:
-            sid = str(rec.get("safetyreportid") or "")
-            if sid and sid not in seen:
-                seen[sid] = rec
+        all_recs.extend(res)
+        time.sleep(0.18)
         if len(res) < 100:
             break
-        skip += 100
-    return list(seen.values())
+    if len(all_recs) != total:
+        raise RuntimeError(f"Incomplete download for {drug}: got {len(all_recs)} != expected {total}")
+    out_p.write_bytes(gzip.compress(json.dumps(all_recs).encode("utf-8")))
+    return all_recs
 
 
-def audit_case_series(label: str, drug_name: str, search_q: str, max_records: int = 400):
-    """Deduplicated case-level audit separating report-level vs suspect-drug-entry-level indication attribution."""
-    cases = fetch_dedup_cases(search_q, max_records=max_records)
-    n = len(cases)
-    deaths = sum(1 for c in cases if str(c.get("seriousnessdeath") or "") == "1")
-    hosps = sum(1 for c in cases if str(c.get("seriousnesshospitalization") or "") == "1")
-    lt = sum(1 for c in cases if str(c.get("seriousnesslifethreatening") or "") == "1")
+def drug_generic_str(dr: dict) -> str:
+    return " ".join(g.lower() for g in dr.get("openfda", {}).get("generic_name", []))
 
-    rep_nsclc = 0
-    entry_nsclc = 0
-    steroid_n = 0
-    io_n = 0
-    durations_days = []
-    pt_counter = Counter()
-    ind_entry_counter = Counter()
 
-    for c in cases:
-        for r in c.get("patient", {}).get("reaction", []):
-            pt_counter[r.get("reactionmeddrapt", "")] += 1
+def drug_all_names(dr: dict) -> str:
+    return " ".join([drug_generic_str(dr), str(dr.get("medicinalproduct") or "").lower()])
 
-        drugs = c.get("patient", {}).get("drug", [])
-        any_nsclc = False
-        target_entry_nsclc = False
-        has_steroid = False
-        has_io = False
-        start_dt = None
-        end_dt = None
-        rec_dt = parse_fda_date(c.get("receiptdate"))
 
-        for dr in drugs:
-            ind = str(dr.get("drugindication") or "").strip()
-            ind_l = ind.lower()
-            if any(sub in ind_l for sub in NSCLC_SUBSTRS):
-                any_nsclc = True
+def extract_duplicate_ids(rec: dict) -> list[str]:
+    """Extract all duplicate/company identifiers from both dict and list-of-dict OpenFDA reportduplicate fields."""
+    ids = []
+    rd = rec.get("reportduplicate")
+    if isinstance(rd, dict):
+        rd_list = [rd]
+    elif isinstance(rd, list):
+        rd_list = [x for x in rd if isinstance(x, dict)]
+    else:
+        rd_list = []
+    for item in rd_list:
+        dn = str(item.get("duplicatenumb") or "").strip().upper()
+        if len(dn) >= 5:
+            ids.append(dn)
+    cn = str(rec.get("companynumb") or "").strip().upper()
+    if len(cn) >= 5:
+        ids.append(cn)
+    return ids
 
-            gnames = [g.lower() for g in dr.get("openfda", {}).get("generic_name", [])]
-            mprod = str(dr.get("medicinalproduct") or "").lower()
-            all_names = " ".join(gnames + [mprod])
 
-            if any(st in all_names for st in STEROID_TERMS):
-                has_steroid = True
-            if any(io in all_names for io in ("pembrolizumab", "nivolumab", "atezolizumab", "durvalumab")):
-                has_io = True
+def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
+    """Collapse safetyreportid versions, reportduplicate/companynumb chains, and identical demographic/date/PT fingerprints via Union-Find."""
+    by_sid = {}
+    for rec in records:
+        sid = str(rec.get("safetyreportid") or "")
+        if not sid:
+            continue
+        ver = int(rec.get("safetyreportversion") or 0)
+        if sid not in by_sid or ver > int(by_sid[sid].get("safetyreportversion") or 0):
+            by_sid[sid] = rec
 
-            is_target = (drug_name in all_names) and (str(dr.get("drugcharacterization") or "") == "1")
-            if is_target:
-                if ind:
-                    ind_entry_counter[ind] += 1
-                if any(sub in ind_l for sub in NSCLC_SUBSTRS):
-                    target_entry_nsclc = True
+    sids = sorted(by_sid.keys())
+    parent = {s: s for s in sids}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    key_to_sids = defaultdict(list)
+    pts_by_sid = {}
+    for sid, rec in by_sid.items():
+        pat = rec.get("patient", {})
+        pts = tuple(sorted({str(r.get("reactionmeddrapt") or "").upper() for r in pat.get("reaction", []) if r.get("reactionmeddrapt")}))
+        pts_by_sid[sid] = set(pts)
+
+        # Tier 1: Exact cross-manufacturer / agency duplicate IDs (reportduplicate.duplicatenumb & companynumb)
+        for did in extract_duplicate_ids(rec):
+            key_to_sids[("DUP", did)].append(sid)
+
+        cc = str(rec.get("occurcountry") or "").strip().upper()
+        sex = str(pat.get("patientsex") or "").strip()
+        age = norm_age_years(pat)
+        wt = norm_weight_kg(pat)
+        kras_starts = set()
+        for dr in pat.get("drug", []):
+            gn = drug_generic_str(dr)
+            if "sotorasib" in gn or "adagrasib" in gn:
+                sd = str(dr.get("drugstartdate") or "").strip()
+                if len(sd) == 8 and sd.isdigit():
+                    kras_starts.add(("soto" if "sotorasib" in gn else "ada", sd))
+
+        # Tier 2: (country, sex, age, weight, target_drug_startdate) + >=1 shared PT
+        if cc and sex and (age or wt) and kras_starts:
+            for ks in kras_starts:
+                key_to_sids[("FP_CC_DT", cc, sex, age, wt, ks)].append(sid)
+        # Tier 3: (country, sex, exact weight, target_drug_startdate) + >=1 shared PT (catches omitted-age Mirati+Merck Belgian case)
+        if cc and sex and wt and kras_starts:
+            for ks in kras_starts:
+                key_to_sids[("FP_WT_DT", cc, sex, wt, ks)].append(sid)
+        # Tier 4: Cross-country exact-startdate + demographics (sex, age, weight, target_drug_startdate) + >=2 shared PTs (catches DE/US Lilly follow-ups)
+        if sex and age and wt and kras_starts:
+            for ks in kras_starts:
+                key_to_sids[("FP_XCC_DT", sex, age, wt, ks)].append(sid)
+        # Tier 5: Exact (country, sex, age, weight, full sorted PT set >= 2) when startdate missing on a follow-up copy
+        if cc and sex and age and wt and len(pts) >= 2:
+            key_to_sids[("FP_PTS", cc, sex, age, wt, pts)].append(sid)
+
+    for k, slist in key_to_sids.items():
+        if len(slist) <= 1:
+            continue
+        base_s = slist[0]
+        base_pts = pts_by_sid[base_s]
+        for other in slist[1:]:
+            if k[0] == "DUP":
+                union(base_s, other)
+            elif k[0] == "FP_XCC_DT":
+                if len(base_pts & pts_by_sid[other]) >= 2:
+                    union(base_s, other)
+            else:
+                if base_pts & pts_by_sid[other]:
+                    union(base_s, other)
+
+    clusters = defaultdict(list)
+    for sid in sids:
+        clusters[find(sid)].append(sid)
+
+    patients = []
+    for cid, members in sorted(clusters.items()):
+        pts = set()
+        soto_suspect = ada_suspect = False
+        soto_any = ada_any = False
+        soto_nsclc_entry = ada_nsclc_entry = False
+        soto_crc_entry = ada_crc_entry = False
+        rep_nsclc = rep_crc = False
+        has_io = has_ppi = has_qtc_openfda = has_qtc_any = False
+        has_cetux = has_panit = has_steroid = False
+        death = hosp = lt = False
+        soto_starts, soto_ends, ada_starts, ada_ends = [], [], [], []
+        io_starts, io_ends, rec_dts = [], [], []
+        soto_inds, ada_inds = Counter(), Counter()
+        dup_ids = set()
+
+        for sid in members:
+            rec = by_sid[sid]
+            dup_ids.update(extract_duplicate_ids(rec))
+            if str(rec.get("seriousnessdeath") or "") == "1":
+                death = True
+            if str(rec.get("seriousnesshospitalization") or "") == "1":
+                hosp = True
+            if str(rec.get("seriousnesslifethreatening") or "") == "1":
+                lt = True
+            rdt = parse_fda_date(rec.get("receiptdate"))
+            if rdt:
+                rec_dts.append(rdt)
+            pat = rec.get("patient", {})
+            for r in pat.get("reaction", []):
+                pt = str(r.get("reactionmeddrapt") or "").upper()
+                if pt:
+                    pts.add(pt)
+            for dr in pat.get("drug", []):
+                gn = drug_generic_str(dr)
+                an = drug_all_names(dr)
+                ch = str(dr.get("drugcharacterization") or "")
+                ind_raw = str(dr.get("drugindication") or "").strip()
+                ind_l = ind_raw.lower()
+                is_ns = any(sub in ind_l for sub in NSCLC_SUBSTRS)
+                is_cr = any(sub in ind_l for sub in CRC_SUBSTRS)
+                if is_ns:
+                    rep_nsclc = True
+                if is_cr:
+                    rep_crc = True
                 sd = parse_fda_date(dr.get("drugstartdate"))
                 ed = parse_fda_date(dr.get("drugenddate"))
-                if sd and (start_dt is None or sd < start_dt):
-                    start_dt = sd
-                if ed and (end_dt is None or ed > end_dt):
-                    end_dt = ed
 
-        if any_nsclc:
-            rep_nsclc += 1
-        if target_entry_nsclc:
-            entry_nsclc += 1
-        if has_steroid:
-            steroid_n += 1
-        if has_io:
-            io_n += 1
-        if start_dt:
-            stop_or_rec = end_dt or rec_dt
-            if stop_or_rec and stop_or_rec >= start_dt:
-                delta = (stop_or_rec - start_dt).days
+                if "sotorasib" in gn:
+                    soto_any = True
+                    if ch == "1":
+                        soto_suspect = True
+                        if ind_raw:
+                            soto_inds[ind_raw] += 1
+                        if is_ns:
+                            soto_nsclc_entry = True
+                        if is_cr:
+                            soto_crc_entry = True
+                        if sd:
+                            soto_starts.append(sd)
+                        if ed:
+                            soto_ends.append(ed)
+                if "adagrasib" in gn:
+                    ada_any = True
+                    if ch == "1":
+                        ada_suspect = True
+                        if ind_raw:
+                            ada_inds[ind_raw] += 1
+                        if is_ns:
+                            ada_nsclc_entry = True
+                        if is_cr:
+                            ada_crc_entry = True
+                        if sd:
+                            ada_starts.append(sd)
+                        if ed:
+                            ada_ends.append(ed)
+                if any(io in gn for io in IO_NAMES):
+                    has_io = True
+                    if sd:
+                        io_starts.append(sd)
+                    if ed:
+                        io_ends.append(ed)
+                if any(p in gn for p in PPI_H2_NAMES):
+                    has_ppi = True
+                if any(q in gn for q in QTC_DRUG_NAMES):
+                    has_qtc_openfda = True
+                if any(q in an for q in QTC_DRUG_NAMES):
+                    has_qtc_any = True
+                if "cetuximab" in gn:
+                    has_cetux = True
+                if "panitumumab" in gn:
+                    has_panit = True
+                if any(st in an for st in STEROID_TERMS):
+                    has_steroid = True
+
+        patients.append({
+            "cid": cid,
+            "sids": members,
+            "n_reps": len(members),
+            "dup_ids": sorted(dup_ids)[:5],
+            "pts": pts,
+            "soto_suspect": soto_suspect,
+            "ada_suspect": ada_suspect,
+            "soto_any": soto_any,
+            "ada_any": ada_any,
+            "soto_nsclc_entry": soto_nsclc_entry,
+            "ada_nsclc_entry": ada_nsclc_entry,
+            "soto_crc_entry": soto_crc_entry,
+            "ada_crc_entry": ada_crc_entry,
+            "rep_nsclc": rep_nsclc,
+            "rep_crc": rep_crc,
+            "has_io": has_io,
+            "has_ppi": has_ppi,
+            "has_qtc_openfda": has_qtc_openfda,
+            "has_qtc_any": has_qtc_any,
+            "has_cetux": has_cetux,
+            "has_panit": has_panit,
+            "has_steroid": has_steroid,
+            "death": death,
+            "hosp": hosp,
+            "lt": lt,
+            "soto_start": min(soto_starts) if soto_starts else None,
+            "soto_end": max(soto_ends) if soto_ends else None,
+            "ada_start": min(ada_starts) if ada_starts else None,
+            "ada_end": max(ada_ends) if ada_ends else None,
+            "io_start": min(io_starts) if io_starts else None,
+            "io_end": max(io_ends) if io_ends else None,
+            "rec_dt": min(rec_dts) if rec_dts else None,
+            "soto_inds": dict(soto_inds),
+            "ada_inds": dict(ada_inds),
+        })
+
+    dedup_meta = {
+        "total_unique_safetyreportids": len(by_sid),
+        "total_unique_patient_clusters": len(patients),
+        "duplicate_reports_collapsed": len(by_sid) - len(patients),
+        "top_collapsed_clusters": sorted(
+            [(p["n_reps"], p["cid"], p["dup_ids"][:2]) for p in patients if p["n_reps"] >= 4],
+            reverse=True,
+        )[:12],
+    }
+    return patients, dedup_meta
+
+
+def summarize_patient_series(label: str, drug_name: str, group: list[dict]) -> dict:
+    n = len(group)
+    deaths = sum(1 for p in group if p["death"])
+    hosps = sum(1 for p in group if p["hosp"])
+    lt = sum(1 for p in group if p["lt"])
+    rep_ns = sum(1 for p in group if p["rep_nsclc"])
+    ent_ns = sum(1 for p in group if (p["soto_nsclc_entry"] if drug_name == "sotorasib" else p["ada_nsclc_entry"]))
+    steroid_n = sum(1 for p in group if p["has_steroid"])
+    io_n = sum(1 for p in group if p["has_io"])
+    raw_reports_collapsed = sum(p["n_reps"] for p in group) - n
+
+    durations = []
+    seq_le90 = seq_gt90 = conc_or_post = undated_io = 0
+    io_gaps = []
+    pt_counter = Counter()
+    ind_counter = Counter()
+
+    for p in group:
+        for pt in p["pts"]:
+            pt_counter[pt] += 1
+        imap = p["soto_inds"] if drug_name == "sotorasib" else p["ada_inds"]
+        for k, v in imap.items():
+            ind_counter[k] += 1
+        st = p["soto_start"] if drug_name == "sotorasib" else p["ada_start"]
+        en = p["soto_end"] if drug_name == "sotorasib" else p["ada_end"]
+        if st:
+            stop_or_rec = en or p["rec_dt"]
+            if stop_or_rec and stop_or_rec >= st:
+                delta = (stop_or_rec - st).days
                 if 0 <= delta <= 1825:
-                    durations_days.append(delta)
+                    durations.append(delta)
+        if p["has_io"]:
+            if st and p["io_end"]:
+                gap = (st - p["io_end"]).days
+                if gap >= 0:
+                    io_gaps.append(gap)
+                    if gap <= 90:
+                        seq_le90 += 1
+                    else:
+                        seq_gt90 += 1
+                else:
+                    conc_or_post += 1
+            elif st and p["io_start"]:
+                conc_or_post += 1
+            else:
+                undated_io += 1
 
-    med_dur = round(statistics.median(durations_days), 1) if durations_days else None
-    iqr_lo = round(statistics.quantiles(durations_days, n=4)[0], 1) if len(durations_days) >= 4 else None
-    iqr_hi = round(statistics.quantiles(durations_days, n=4)[2], 1) if len(durations_days) >= 4 else None
+    med_dur = round(statistics.median(durations), 1) if durations else None
+    iqr_lo = round(statistics.quantiles(durations, n=4)[0], 1) if len(durations) >= 4 else None
+    iqr_hi = round(statistics.quantiles(durations, n=4)[2], 1) if len(durations) >= 4 else None
 
     return {
         "audit_label": label,
         "drug": drug_name,
-        "n_dedup_cases": n,
+        "n_unique_patients": n,
+        "duplicate_reports_collapsed": raw_reports_collapsed,
         "death_n": deaths,
         "death_pct": round(100.0 * deaths / n, 1) if n else 0.0,
         "hosp_n": hosps,
         "hosp_pct": round(100.0 * hosps / n, 1) if n else 0.0,
         "life_threat_n": lt,
-        "report_level_nsclc_n": rep_nsclc,
-        "report_level_nsclc_pct": round(100.0 * rep_nsclc / n, 1) if n else 0.0,
-        "drug_entry_level_nsclc_n": entry_nsclc,
-        "drug_entry_level_nsclc_pct": round(100.0 * entry_nsclc / n, 1) if n else 0.0,
+        "report_level_nsclc_n": rep_ns,
+        "report_level_nsclc_pct": round(100.0 * rep_ns / n, 1) if n else 0.0,
+        "drug_entry_level_nsclc_n": ent_ns,
+        "drug_entry_level_nsclc_pct": round(100.0 * ent_ns / n, 1) if n else 0.0,
         "steroid_coreg_n": steroid_n,
         "steroid_coreg_pct": round(100.0 * steroid_n / n, 1) if n else 0.0,
         "io_coreg_n": io_n,
         "io_coreg_pct": round(100.0 * io_n / n, 1) if n else 0.0,
-        "duration_n_with_dates": len(durations_days),
+        "io_dated_seq_le90d": seq_le90,
+        "io_dated_seq_gt90d": seq_gt90,
+        "io_concurrent_or_overlap": conc_or_post,
+        "io_undated": undated_io,
+        "io_median_washout_days": round(statistics.median(io_gaps), 1) if io_gaps else None,
+        "duration_n_with_dates": len(durations),
         "median_start_to_stop_or_receipt_days": med_dur,
         "duration_iqr_days": f"{iqr_lo}-{iqr_hi}" if iqr_lo is not None else "",
-        "top_suspect_indications": dict(ind_entry_counter.most_common(6)),
+        "top_suspect_indications": dict(ind_counter.most_common(6)),
         "top_pts": dict(pt_counter.most_common(8)),
     }
 
@@ -426,7 +704,7 @@ def main():
     csv_rows = []
     N_global = faers_count(None)
     N_nsclc = faers_count(build_lucene([NSCLC_IND]))
-    print(f"OpenFDA FAERS Global N = {N_global:,} | Strictly NSCLC-Stratified N = {N_nsclc:,}\n")
+    print(f"OpenFDA FAERS Global N = {N_global:,} | NSCLC-Stratified Report-Level N = {N_nsclc:,}\n")
 
     bg_ae = {"Global": {}, "NSCLC": {}}
     for ae_nm, pts in AE_CLUSTERS.items():
@@ -434,14 +712,11 @@ def main():
         bg_ae["Global"][ae_nm] = faers_count(build_lucene([ae_q]))
         bg_ae["NSCLC"][ae_nm] = faers_count(build_lucene([NSCLC_IND, ae_q]))
 
-    # 1. Six-Drug Active Comparator Matrix (Global & Strictly NSCLC-Stratified)
-    for stratum, strat_terms, N_tot in [
-        ("Global", [], N_global),
-        ("NSCLC", [NSCLC_IND], N_nsclc),
-    ]:
-        print(f"=== {stratum.upper()} ACTIVE-COMPARATOR MATRIX (N = {N_tot:,}) ===")
+    # 1. Six-Drug Active Comparator Matrix (OpenFDA API Report-Level)
+    for stratum, strat_terms, N_tot in [("Global", [], N_global), ("NSCLC", [NSCLC_IND], N_nsclc)]:
+        print(f"=== {stratum.upper()} API REPORT-LEVEL ACTIVE-COMPARATOR MATRIX (N = {N_tot:,}) ===")
         for dname, dq in DRUGS:
-            base_terms = [suspect_q(dq)] + strat_terms
+            base_terms = [report_any_role_q(dq)] + strat_terms
             n_drug = faers_count(build_lucene(base_terms))
             line_parts = [f"{dname:13s} (n={n_drug:6,d})"]
             for ae_nm, pts in AE_CLUSTERS.items():
@@ -452,7 +727,7 @@ def main():
                 ror, lo, hi = ror_ci(a, b, c, d)
                 pct = round(100.0 * a / n_drug, 2) if n_drug else 0.0
                 csv_rows.append({
-                    "analysis_type": "Comparator_ROR",
+                    "analysis_type": "Comparator_ROR_API_ReportLevel",
                     "stratum": stratum,
                     "drug_or_comparison": dname,
                     "endpoint": ae_nm,
@@ -463,43 +738,102 @@ def main():
                     "group2_events": c,
                     "group2_pct": round(100.0 * c / (N_tot - n_drug), 2) if (N_tot - n_drug) else 0.0,
                     "ror_or_fisher_or": ror,
+                    "uncorrected_or": ror,
                     "ci95_low": lo,
                     "ci95_high": hi,
                     "p_value": "",
+                    "notes": "API report-level (OpenFDA flattened array; char:1 on any drug)",
                 })
-                line_parts.append(f"{ae_nm[:6]}:{a}({pct:.1f}%,ROR={ror:.2f})")
+                if ae_nm in ("Broad_Hepatotoxicity", "Hepatotoxicity_DILI_Cluster", "Nephrotoxicity_AKI", "QTc_TdP", "Pneumonitis_ILD"):
+                    line_parts.append(f"{ae_nm[:8]}:{a}({pct:.1f}%,ROR={ror:.2f})")
             print("  " + " | ".join(line_parts))
         print()
     save_count_cache()
 
-    # 2. Exact Two-Sided Fisher Real-World DDIs with strict Lucene AND NOT partition assertions
-    print("=== REAL-WORLD EXACT TWO-SIDED FISHER DDIs ===")
-    soto_sq = suspect_q(DRUGS[0][1])
-    ada_sq = suspect_q(DRUGS[1][1])
+    # 2. Download ALL sotorasib + adagrasib reports -> Entry-level suspect + Patient-level Union-Find deduplication
+    soto_raw = download_all_drug_reports("sotorasib")
+    ada_raw = download_all_drug_reports("adagrasib")
+    patients, dedup_meta = deduplicate_patients(soto_raw + ada_raw)
+    print(
+        f"=== PATIENT-LEVEL UNION-FIND DEDUPLICATION ===\n"
+        f"  Unique safetyreportids: {dedup_meta['total_unique_safetyreportids']} -> "
+        f"Unique patients: {dedup_meta['total_unique_patient_clusters']} "
+        f"(collapsed {dedup_meta['duplicate_reports_collapsed']} duplicate reports)\n"
+        f"  Top collapsed clusters: {dedup_meta['top_collapsed_clusters'][:6]}\n"
+    )
 
-    def run_ddi(stratum: str, label: str,
-                g1_pos: list[str], g1_neg: str | None,
-                g2_pos: list[str], g2_neg: str | None,
-                endpoint: str, ae_q_override: str | None = None,
-                parent_pos: list[str] | None = None):
-        sf = [NSCLC_IND] if stratum == "NSCLC" else []
-        n1 = faers_count(build_lucene(g1_pos + sf, g1_neg))
-        n2 = faers_count(build_lucene(g2_pos + sf, g2_neg))
-        eq = ae_q_override if ae_q_override else ae_expr(AE_CLUSTERS[endpoint])
-        a = faers_count(build_lucene(g1_pos + sf + [eq], g1_neg))
-        c = faers_count(build_lucene(g2_pos + sf + [eq], g2_neg))
-        if parent_pos is not None:
-            n_par = faers_count(build_lucene(parent_pos + sf))
-            ev_par = faers_count(build_lucene(parent_pos + sf + [eq]))
-            assert n1 + n2 == n_par, f"Partition N mismatch for {stratum} {label}: {n1}+{n2} != {n_par}"
-            assert a + c == ev_par, f"Partition EV mismatch for {stratum} {label} {endpoint}: {a}+{c} != {ev_par}"
-        b = max(0, n1 - a)
-        d = max(0, n2 - c)
-        odds, lo, hi, pval = fisher_or_ci(a, b, c, d)
+    # Strictly entry-level suspect cohorts (both full single-drug and strictly disjoint head-to-head!)
+    soto_all_g = [p for p in patients if p["soto_suspect"]]
+    ada_all_g  = [p for p in patients if p["ada_suspect"]]
+    soto_dis_g = [p for p in patients if p["soto_suspect"] and not p["ada_suspect"]]
+    ada_dis_g  = [p for p in patients if p["ada_suspect"] and not p["soto_suspect"]]
+    assert set(p["cid"] for p in soto_dis_g).isdisjoint(p["cid"] for p in ada_dis_g)
+
+    # Entry-level suspect + entry-level NSCLC (and sensitivity: report-level NSCLC)
+    soto_all_ns_ent = [p for p in soto_all_g if p["soto_nsclc_entry"]]
+    ada_all_ns_ent  = [p for p in ada_all_g if p["ada_nsclc_entry"]]
+    soto_dis_ns_ent = [p for p in soto_dis_g if p["soto_nsclc_entry"]]
+    ada_dis_ns_ent  = [p for p in ada_dis_g if p["ada_nsclc_entry"]]
+    assert set(p["cid"] for p in soto_dis_ns_ent).isdisjoint(p["cid"] for p in ada_dis_ns_ent)
+
+    soto_all_ns_rep = [p for p in soto_all_g if p["rep_nsclc"]]
+    ada_all_ns_rep  = [p for p in ada_all_g if p["rep_nsclc"]]
+    soto_dis_ns_rep = [p for p in soto_dis_g if p["rep_nsclc"]]
+    ada_dis_ns_rep  = [p for p in ada_dis_g if p["rep_nsclc"]]
+
+    n_overlap_g = len(soto_all_g) - len(soto_dis_g)
+    n_overlap_ns_rep = sum(1 for p in patients if p["soto_suspect"] and p["ada_suspect"] and p["rep_nsclc"])
+    n_overlap_io = sum(1 for p in patients if p["soto_suspect"] and p["ada_suspect"] and p["has_io"])
+    print(
+        f"Entry-Level Suspect Deduplicated Cohorts:\n"
+        f"  Global       : Sotorasib={len(soto_all_g)} (disjoint={len(soto_dis_g)}) | Adagrasib={len(ada_all_g)} (disjoint={len(ada_dis_g)}) | Shared patients removed={n_overlap_g}\n"
+        f"  NSCLC (entry): Sotorasib={len(soto_all_ns_ent)} (disjoint={len(soto_dis_ns_ent)}) | Adagrasib={len(ada_all_ns_ent)} (disjoint={len(ada_dis_ns_ent)})\n"
+        f"  NSCLC (rep)  : Sotorasib={len(soto_all_ns_rep)} (disjoint={len(soto_dis_ns_rep)}) | Adagrasib={len(ada_all_ns_rep)} (disjoint={len(ada_dis_ns_rep)}) | Shared NSCLC={n_overlap_ns_rep}, Shared IO={n_overlap_io}\n"
+    )
+
+    # Export deduplicated entry-level suspect rates for Sotorasib & Adagrasib
+    for st_lbl, s_grp, a_grp in [
+        ("Global_Dedup_EntrySuspect", soto_all_g, ada_all_g),
+        ("NSCLC_Dedup_EntrySuspect", soto_all_ns_ent, ada_all_ns_ent),
+    ]:
+        for dname, grp in [("sotorasib", s_grp), ("adagrasib", a_grp)]:
+            for ae_nm, ptset in AE_SETS.items():
+                ev = sum(1 for p in grp if p["pts"] & ptset)
+                pct = round(100.0 * ev / len(grp), 2) if grp else 0.0
+                csv_rows.append({
+                    "analysis_type": "Dedup_EntrySuspect_Rate",
+                    "stratum": st_lbl,
+                    "drug_or_comparison": dname,
+                    "endpoint": ae_nm,
+                    "group1_n": len(grp),
+                    "group1_events": ev,
+                    "group1_pct": pct,
+                    "group2_n": "",
+                    "group2_events": "",
+                    "group2_pct": "",
+                    "ror_or_fisher_or": "",
+                    "uncorrected_or": "",
+                    "ci95_low": "",
+                    "ci95_high": "",
+                    "p_value": "",
+                    "notes": "Patient-deduplicated entry-level drugcharacterization==1",
+                })
+
+    def record_ddi(stratum: str, label: str, g1: list[dict], g2: list[dict], endpoint: str,
+                   event_fn, assert_disjoint: bool = True, note: str = ""):
+        if assert_disjoint:
+            assert set(p["cid"] for p in g1).isdisjoint(p["cid"] for p in g2), f"Overlap in {stratum} {label}"
+        n1, n2 = len(g1), len(g2)
+        a = sum(1 for p in g1 if event_fn(p))
+        c = sum(1 for p in g2 if event_fn(p))
+        b = n1 - a
+        d = n2 - c
+        odds, uncorr, lo, hi, pval, corr = fisher_or_ci(a, b, c, d)
         p1 = round(100.0 * a / n1, 2) if n1 else 0.0
         p2 = round(100.0 * c / n2, 2) if n2 else 0.0
+        n_txt = note + ("; 0.5 continuity-corrected OR (uncorrected=" + str(uncorr) + "); Wald 95% CI vs Fisher exact p" if corr else "; Wald 95% CI vs Fisher exact p")
         csv_rows.append({
-            "analysis_type": "Fisher_DDI",
+            "analysis_type": "Fisher_DDI_Dedup_Disjoint",
             "stratum": stratum,
             "drug_or_comparison": label,
             "endpoint": endpoint,
@@ -510,74 +844,194 @@ def main():
             "group2_events": c,
             "group2_pct": p2,
             "ror_or_fisher_or": odds,
+            "uncorrected_or": uncorr,
             "ci95_low": lo,
             "ci95_high": hi,
             "p_value": f"{pval:.3e}",
+            "notes": n_txt.lstrip("; "),
         })
         print(
-            f"  [{stratum:6s}] {label:42s} | {endpoint:20s} | "
-            f"{a:4d}/{n1:4d} ({p1:5.2f}%) vs {c:4d}/{n2:4d} ({p2:5.2f}%) | OR={odds:6.2f} ({lo:.2f}-{hi:.2f}), p={pval:.2e}"
+            f"  [{stratum:14s}] {label:42s} | {endpoint:27s} | "
+            f"{a:3d}/{n1:4d} ({p1:5.2f}%) vs {c:3d}/{n2:4d} ({p2:5.2f}%) | "
+            f"OR={odds:5.2f} (uncorr={str(uncorr):>5s}; {lo:.2f}-{hi:.2f}), p={pval:.2e}"
         )
 
-    ineff_q = 'patient.reaction.reactionmeddrapt.exact:"DRUG INEFFECTIVE" OR patient.reaction.reactionmeddrapt.exact:"DISEASE PROGRESSION"'
+    print("=== DEDUPLICATED, ENTRY-LEVEL SUSPECT, STRICTLY DISJOINT FISHER DDIs ===")
+    for stratum, s_all, a_all, s_dis, a_dis in [
+        ("NSCLC_Entry", soto_all_ns_ent, ada_all_ns_ent, soto_dis_ns_ent, ada_dis_ns_ent),
+        ("NSCLC_Rep",   soto_all_ns_rep, ada_all_ns_rep, soto_dis_ns_rep, ada_dis_ns_rep),
+        ("Global",      soto_all_g,      ada_all_g,      soto_dis_g,      ada_dis_g),
+    ]:
+        for ep in ["Broad_Hepatotoxicity", "Hepatotoxicity_DILI_Cluster", "Hepatic_Failure_Necrosis", "Pneumonitis_ILD"]:
+            fn = lambda p, s=AE_SETS[ep]: bool(p["pts"] & s)
+            record_ddi(stratum, "Sotorasib+IO vs Sotorasib(no IO)", [p for p in s_all if p["has_io"]], [p for p in s_all if not p["has_io"]], ep, fn, True, "Exact partition")
+            record_ddi(stratum, "Adagrasib+IO vs Adagrasib(no IO)", [p for p in a_all if p["has_io"]], [p for p in a_all if not p["has_io"]], ep, fn, True, "Exact partition")
+            record_ddi(stratum, "Sotorasib+IO vs Adagrasib+IO",     [p for p in s_dis if p["has_io"]], [p for p in a_dis if p["has_io"]], ep, fn, True, "Strictly disjoint arms")
 
-    for stratum in ["Global", "NSCLC"]:
-        for ep in ["Broad_Hepatotoxicity", "Severe_Liver_Failure", "Pneumonitis_ILD"]:
-            run_ddi(stratum, "Sotorasib+IO vs Sotorasib(no IO)", [soto_sq, IO_Q], None, [soto_sq], IO_Q, ep, parent_pos=[soto_sq])
-            run_ddi(stratum, "Adagrasib+IO vs Adagrasib(no IO)", [ada_sq, IO_Q], None, [ada_sq], IO_Q, ep, parent_pos=[ada_sq])
-            run_ddi(stratum, "Sotorasib+IO vs Adagrasib+IO",     [soto_sq, IO_Q], None, [ada_sq, IO_Q], None, ep)
-        for ep in ["Broad_Hepatotoxicity", "Severe_Liver_Failure", "Pneumonitis_ILD", "Nephrotoxicity_AKI", "QTc_TdP", "Diarrhea_Colitis"]:
-            run_ddi(stratum, "Sotorasib(no IO) vs Adagrasib(no IO)", [soto_sq], IO_Q, [ada_sq], IO_Q, ep)
-        run_ddi(stratum, "Sotorasib vs Adagrasib (PPI/H2 Leakage)", [soto_sq], None, [ada_sq], None, "PPI_H2_CoReporting", ae_q_override=PPI_H2_Q)
-        run_ddi(stratum, "Sotorasib+PPI/H2 vs Sotorasib(no PPI)", [soto_sq, PPI_H2_Q], None, [soto_sq], PPI_H2_Q, "Drug_Ineffective_Prog", ae_q_override=ineff_q, parent_pos=[soto_sq])
-        run_ddi(stratum, "Adagrasib+QTc_Drugs vs Adagrasib(no QTc)", [ada_sq, QTC_DRUG_Q], None, [ada_sq], QTC_DRUG_Q, "QTc_TdP", parent_pos=[ada_sq])
-        run_ddi(stratum, "Sotorasib+QTc_Drugs vs Sotorasib(no QTc)", [soto_sq, QTC_DRUG_Q], None, [soto_sq], QTC_DRUG_Q, "QTc_TdP", parent_pos=[soto_sq])
+        if stratum in ("NSCLC_Entry", "Global"):
+            for ep in ["Broad_Hepatotoxicity", "Hepatotoxicity_DILI_Cluster", "Nephrotoxicity_AKI", "QTc_TdP", "Diarrhea_Colitis", "Pneumonitis_ILD"]:
+                fn = lambda p, s=AE_SETS[ep]: bool(p["pts"] & s)
+                record_ddi(stratum, "Sotorasib(no IO) vs Adagrasib(no IO)", [p for p in s_dis if not p["has_io"]], [p for p in a_dis if not p["has_io"]], ep, fn, True, "Strictly disjoint arms")
 
-    for ep in ["Diarrhea_Colitis", "Severe_Rash_SCAR", "Broad_Hepatotoxicity", "Nephrotoxicity_AKI"]:
-        run_ddi("Global", "Adagrasib+Cetux vs Sotorasib+Panit", [ada_sq, CETUX_Q], None, [soto_sq, PANIT_Q], None, ep)
-    for ep in ["Diarrhea_Colitis", "Severe_Rash_SCAR"]:
-        run_ddi("Global", "Adagrasib+Cetux vs Adagrasib(no Cetux)", [ada_sq, CETUX_Q], None, [ada_sq], CETUX_Q, ep, parent_pos=[ada_sq])
-        run_ddi("Global", "Sotorasib+Panit vs Sotorasib(no Panit)", [soto_sq, PANIT_Q], None, [soto_sq], PANIT_Q, ep, parent_pos=[soto_sq])
-    save_count_cache()
+            record_ddi(stratum, "Sotorasib vs Adagrasib (PPI/H2 Co-Rep)", s_dis, a_dis, "PPI_H2_CoReporting", lambda p: p["has_ppi"], True, "Relative co-reporting (not prescriber adherence)")
+            record_ddi(stratum, "Sotorasib+PPI/H2 vs Sotorasib(no PPI)", [p for p in s_all if p["has_ppi"]], [p for p in s_all if not p["has_ppi"]], "Drug_Ineffective_Prog", lambda p: bool(p["pts"] & INEFF_PTS), True, "Co-med ascertainment check")
+            record_ddi(stratum, "Adagrasib+QTc_Drugs vs Adagrasib(no QTc)", [p for p in a_all if p["has_qtc_openfda"]], [p for p in a_all if not p["has_qtc_openfda"]], "QTc_TdP", lambda p: bool(p["pts"] & AE_SETS["QTc_TdP"]), True, "OpenFDA generic_name QTc drug list")
+            record_ddi(stratum, "Sotorasib+QTc_Drugs vs Sotorasib(no QTc)", [p for p in s_all if p["has_qtc_openfda"]], [p for p in s_all if not p["has_qtc_openfda"]], "QTc_TdP", lambda p: bool(p["pts"] & AE_SETS["QTc_TdP"]), True, "OpenFDA generic_name QTc drug list")
 
-    # 3. Deduplicated Case-Level Audits
-    print("\n=== DEDUPLICATED CASE-LEVEL SEVERITY, INDICATION & DURATION AUDITS ===")
-    case_audits = [
-        audit_case_series("Sotorasib_Broad_Hepatotoxicity", "sotorasib", build_lucene([soto_sq, ae_expr(AE_CLUSTERS["Broad_Hepatotoxicity"])])),
-        audit_case_series("Sotorasib_Severe_Liver_Failure", "sotorasib", build_lucene([soto_sq, ae_expr(AE_CLUSTERS["Severe_Liver_Failure"])])),
-        audit_case_series("Sotorasib_IO_Broad_Hepatotoxicity", "sotorasib", build_lucene([soto_sq, IO_Q, ae_expr(AE_CLUSTERS["Broad_Hepatotoxicity"])])),
-        audit_case_series("Adagrasib_Broad_Hepatotoxicity", "adagrasib", build_lucene([ada_sq, ae_expr(AE_CLUSTERS["Broad_Hepatotoxicity"])])),
-        audit_case_series("Adagrasib_Nephrotoxicity_AKI",   "adagrasib", build_lucene([ada_sq, ae_expr(AE_CLUSTERS["Nephrotoxicity_AKI"])])),
-        audit_case_series("Adagrasib_QTc_TdP",              "adagrasib", build_lucene([ada_sq, ae_expr(AE_CLUSTERS["QTc_TdP"])])),
-        audit_case_series("Sotorasib_Pneumonitis_ILD",      "sotorasib", build_lucene([soto_sq, ae_expr(AE_CLUSTERS["Pneumonitis_ILD"])])),
-        audit_case_series("Adagrasib_Pneumonitis_ILD",      "adagrasib", build_lucene([ada_sq, ae_expr(AE_CLUSTERS["Pneumonitis_ILD"])])),
+    # Anti-EGFR combinations: Global disjoint AND strictly CRC-stratified sensitivity check
+    for st_lbl, a_sub, s_sub in [
+        ("Global",    [p for p in ada_dis_g if p["has_cetux"]],                         [p for p in soto_dis_g if p["has_panit"]]),
+        ("CRC_Entry", [p for p in ada_dis_g if p["has_cetux"] and p["ada_crc_entry"]],  [p for p in soto_dis_g if p["has_panit"] and p["soto_crc_entry"]]),
+        ("CRC_Rep",   [p for p in ada_dis_g if p["has_cetux"] and p["rep_crc"]],        [p for p in soto_dis_g if p["has_panit"] and p["rep_crc"]]),
+    ]:
+        for ep in ["Nephrotoxicity_AKI", "Cutaneous_SCAR_Cluster", "Diarrhea_Colitis", "Broad_Hepatotoxicity"]:
+            fn = lambda p, s=AE_SETS[ep]: bool(p["pts"] & s)
+            record_ddi(st_lbl, "Adagrasib+Cetux vs Sotorasib+Panit", a_sub, s_sub, ep, fn, True, "Strictly disjoint arms")
+
+    for st_lbl, s_base in [("Global", soto_all_g), ("CRC_Entry", [p for p in soto_all_g if p["soto_crc_entry"]])]:
+        for ep in ["Cutaneous_SCAR_Cluster", "Diarrhea_Colitis"]:
+            fn = lambda p, s=AE_SETS[ep]: bool(p["pts"] & s)
+            record_ddi(st_lbl, "Sotorasib+Panit vs Sotorasib(no Panit)", [p for p in s_base if p["has_panit"]], [p for p in s_base if not p["has_panit"]], ep, fn, True, "Exact partition")
+
+    # 3. Methodological Forensics: Naive Report-Level (Uncollapsed, Any-Role) vs. Patient-Deduplicated Entry-Level Suspect
+    print("\n=== DUPLICATE-FORENSICS SENSITIVITY COMPARISON (NAIVE REPORT-LEVEL vs DEDUP PATIENT-LEVEL) ===")
+    # Compute naive safetyreportid-only counts directly from by_sid for exact apples-to-apples comparison
+    raw_by_sid = {}
+    for rec in soto_raw + ada_raw:
+        sid = str(rec.get("safetyreportid") or "")
+        ver = int(rec.get("safetyreportversion") or 0)
+        if sid not in raw_by_sid or ver > int(raw_by_sid[sid].get("safetyreportversion") or 0):
+            raw_by_sid[sid] = rec
+
+    def naive_filter(drug_kw: str, need_nsclc: bool, need_io: bool | None = None, need_qtc: bool | None = None, need_cetux: bool = False, need_panit: bool = False):
+        out = []
+        for sid, rec in raw_by_sid.items():
+            pat = rec.get("patient", {})
+            drugs = pat.get("drug", [])
+            has_any_char1 = any(str(d.get("drugcharacterization")) == "1" for d in drugs)
+            if not has_any_char1:
+                continue
+            has_d = any(drug_kw in drug_generic_str(d) for d in drugs)
+            if not has_d:
+                continue
+            if need_nsclc and not any(any(sub in str(d.get("drugindication") or "").lower() for sub in NSCLC_SUBSTRS) for d in drugs):
+                continue
+            has_io = any(any(io in drug_generic_str(d) for io in IO_NAMES) for d in drugs)
+            if need_io is True and not has_io:
+                continue
+            if need_io is False and has_io:
+                continue
+            has_q = any(any(q in drug_generic_str(d) for q in QTC_DRUG_NAMES) for d in drugs)
+            if need_qtc is True and not has_q:
+                continue
+            if need_qtc is False and has_q:
+                continue
+            if need_cetux and not any("cetuximab" in drug_generic_str(d) for d in drugs):
+                continue
+            if need_panit and not any("panitumumab" in drug_generic_str(d) for d in drugs):
+                continue
+            pts = {str(r.get("reactionmeddrapt") or "").upper() for r in pat.get("reaction", [])}
+            out.append((sid, pts))
+        return out
+
+    forensics_specs = [
+        ("Adagrasib+IO vs Adagrasib(no IO) [NSCLC]", "Pneumonitis_ILD",
+         naive_filter("adagrasib", True, need_io=True), naive_filter("adagrasib", True, need_io=False),
+         "8-copy EU-AFSSAPS-PP2026000230 + 2-copy Mirati/Merck BE cluster collapsed"),
+        ("Sotorasib+IO vs Adagrasib+IO [NSCLC]", "Pneumonitis_ILD",
+         naive_filter("sotorasib", True, need_io=True), naive_filter("adagrasib", True, need_io=True),
+         "Artifactual Adagrasib+IO ILD flip completely nullified after deduplication"),
+        ("Adagrasib+QTc_Drugs vs Adagrasib(no QTc) [NSCLC]", "QTc_TdP",
+         naive_filter("adagrasib", True, need_qtc=True), naive_filter("adagrasib", True, need_qtc=False),
+         "3-copy FR-AFSSAPS-CN2025000456 49F polypharmacy cluster collapsed to 1 patient"),
+        ("Sotorasib+IO vs Sotorasib(no IO) [NSCLC]", "Hepatotoxicity_DILI_Cluster",
+         naive_filter("sotorasib", True, need_io=True), naive_filter("sotorasib", True, need_io=False),
+         "10-copy FR-AFSSAPS-PS20221761 collapsed; signal REMAINS strongly significant"),
+        ("Sotorasib+IO vs Adagrasib+IO [NSCLC]", "Hepatotoxicity_DILI_Cluster",
+         naive_filter("sotorasib", True, need_io=True), naive_filter("adagrasib", True, need_io=True),
+         "10-copy FR-AFSSAPS-PS20221761 collapsed + disjoint arms; persists globally & NSCLC"),
+        ("Adagrasib+Cetux vs Sotorasib+Panit [Global]", "Nephrotoxicity_AKI",
+         naive_filter("adagrasib", False, need_cetux=True), naive_filter("sotorasib", False, need_panit=True),
+         "Collapsed CH 54F char=3 (3x), DE/US 78F Lilly (2x), removed RCC/PDAC in CRC stratum"),
     ]
-    for ca in case_audits:
+    for lbl, ep, ng1, ng2, note in forensics_specs:
+        a = sum(1 for _, pts in ng1 if pts & AE_SETS[ep])
+        c = sum(1 for _, pts in ng2 if pts & AE_SETS[ep])
+        odds, uncorr, lo, hi, pval, _ = fisher_or_ci(a, len(ng1) - a, c, len(ng2) - c)
+        p1 = round(100.0 * a / len(ng1), 2) if ng1 else 0.0
+        p2 = round(100.0 * c / len(ng2), 2) if ng2 else 0.0
+        csv_rows.append({
+            "analysis_type": "Forensics_Naive_Uncollapsed",
+            "stratum": "Naive_API_ReportLevel",
+            "drug_or_comparison": lbl,
+            "endpoint": ep,
+            "group1_n": len(ng1),
+            "group1_events": a,
+            "group1_pct": p1,
+            "group2_n": len(ng2),
+            "group2_events": c,
+            "group2_pct": p2,
+            "ror_or_fisher_or": odds,
+            "uncorrected_or": uncorr,
+            "ci95_low": lo,
+            "ci95_high": hi,
+            "p_value": f"{pval:.3e}",
+            "notes": note,
+        })
+        print(f"  [NAIVE ] {lbl:48s} | {ep:27s} | {a:2d}/{len(ng1):4d} ({p1:5.2f}%) vs {c:2d}/{len(ng2):4d} ({p2:5.2f}%) | OR={odds:5.2f}, p={pval:.2e}")
+
+    # 4. Patient-Deduplicated Entry-Level Suspect Case-Series Audits (with Dated IO Washout Timing)
+    print("\n=== PATIENT-DEDUPLICATED CASE-LEVEL SEVERITY, DURATION & IO-TIMING AUDITS ===")
+    case_specs = [
+        ("Sotorasib_Broad_Hepatotoxicity",      "sotorasib", [p for p in soto_all_g if p["pts"] & AE_SETS["Broad_Hepatotoxicity"]]),
+        ("Sotorasib_Hepatotoxicity_DILI",       "sotorasib", [p for p in soto_all_g if p["pts"] & AE_SETS["Hepatotoxicity_DILI_Cluster"]]),
+        ("Sotorasib_Hepatic_Failure_Necrosis",  "sotorasib", [p for p in soto_all_g if p["pts"] & AE_SETS["Hepatic_Failure_Necrosis"]]),
+        ("Sotorasib_IO_Broad_Hepatotoxicity",   "sotorasib", [p for p in soto_all_g if p["has_io"] and (p["pts"] & AE_SETS["Broad_Hepatotoxicity"])]),
+        ("Sotorasib_IO_Hepatotoxicity_DILI",    "sotorasib", [p for p in soto_all_g if p["has_io"] and (p["pts"] & AE_SETS["Hepatotoxicity_DILI_Cluster"])]),
+        ("Adagrasib_Broad_Hepatotoxicity",      "adagrasib", [p for p in ada_all_g if p["pts"] & AE_SETS["Broad_Hepatotoxicity"]]),
+        ("Adagrasib_Nephrotoxicity_AKI",        "adagrasib", [p for p in ada_all_g if p["pts"] & AE_SETS["Nephrotoxicity_AKI"]]),
+        ("Adagrasib_QTc_TdP",                   "adagrasib", [p for p in ada_all_g if p["pts"] & AE_SETS["QTc_TdP"]]),
+        ("Sotorasib_Pneumonitis_ILD",           "sotorasib", [p for p in soto_all_g if p["pts"] & AE_SETS["Pneumonitis_ILD"]]),
+        ("Adagrasib_Pneumonitis_ILD",           "adagrasib", [p for p in ada_all_g if p["pts"] & AE_SETS["Pneumonitis_ILD"]]),
+        ("Sotorasib_IO_All_NSCLC_Disjoint",     "sotorasib", [p for p in soto_dis_ns_ent if p["has_io"]]),
+        ("Adagrasib_IO_All_NSCLC_Disjoint",     "adagrasib", [p for p in ada_dis_ns_ent if p["has_io"]]),
+    ]
+    case_audits = []
+    for lbl, dr, grp in case_specs:
+        ca = summarize_patient_series(lbl, dr, grp)
+        case_audits.append(ca)
         print(
-            f"  {ca['audit_label']:34s} | n={ca['n_dedup_cases']:3d} | death={ca['death_n']} ({ca['death_pct']:.1f}%) | "
-            f"hosp={ca['hosp_n']} ({ca['hosp_pct']:.1f}%) | NSCLC_rep={ca['report_level_nsclc_n']} ({ca['report_level_nsclc_pct']:.1f}%) "
-            f"vs NSCLC_entry={ca['drug_entry_level_nsclc_n']} ({ca['drug_entry_level_nsclc_pct']:.1f}%) | "
-            f"steroid={ca['steroid_coreg_pct']:.1f}% | IO={ca['io_coreg_pct']:.1f}% | "
-            f"med_start_to_stop_or_rec={ca['median_start_to_stop_or_receipt_days']}d (n={ca['duration_n_with_dates']}/{ca['n_dedup_cases']})"
+            f"  {ca['audit_label']:34s} | n={ca['n_unique_patients']:3d} (-{ca['duplicate_reports_collapsed']:2d} dup) | "
+            f"death={ca['death_n']:2d} ({ca['death_pct']:4.1f}%) | hosp={ca['hosp_n']:3d} ({ca['hosp_pct']:4.1f}%) | "
+            f"NSCLC_ent={ca['drug_entry_level_nsclc_pct']:4.1f}% | IO={ca['io_coreg_n']:2d} "
+            f"(seq<=90d={ca['io_dated_seq_le90d']}, >90d={ca['io_dated_seq_gt90d']}, conc={ca['io_concurrent_or_overlap']}, und={ca['io_undated']}) | "
+            f"dur={ca['median_start_to_stop_or_receipt_days']}d (IQR {ca['duration_iqr_days']}, n={ca['duration_n_with_dates']}/{ca['n_unique_patients']})"
         )
         csv_rows.append({
-            "analysis_type": "Case_Audit",
-            "stratum": "Global_Dedup",
+            "analysis_type": "Case_Audit_PatientDedup",
+            "stratum": "Global_EntrySuspect_Dedup",
             "drug_or_comparison": ca["audit_label"],
-            "endpoint": f"death={ca['death_pct']}%|hosp={ca['hosp_pct']}%|NSCLC_rep={ca['report_level_nsclc_pct']}%|NSCLC_entry={ca['drug_entry_level_nsclc_pct']}%|steroid={ca['steroid_coreg_pct']}%|IO={ca['io_coreg_pct']}%",
-            "group1_n": ca["n_dedup_cases"],
+            "endpoint": (
+                f"death={ca['death_pct']}%|hosp={ca['hosp_pct']}%|NSCLC_rep={ca['report_level_nsclc_pct']}%|"
+                f"NSCLC_entry={ca['drug_entry_level_nsclc_pct']}%|steroid={ca['steroid_coreg_pct']}%|"
+                f"IO={ca['io_coreg_pct']}%|seq<=90d={ca['io_dated_seq_le90d']}|seq>90d={ca['io_dated_seq_gt90d']}|undated={ca['io_undated']}"
+            ),
+            "group1_n": ca["n_unique_patients"],
             "group1_events": ca["death_n"],
             "group1_pct": ca["death_pct"],
             "group2_n": ca["duration_n_with_dates"],
             "group2_events": ca["hosp_n"],
             "group2_pct": ca["hosp_pct"],
             "ror_or_fisher_or": ca["median_start_to_stop_or_receipt_days"] if ca["median_start_to_stop_or_receipt_days"] is not None else "",
+            "uncorrected_or": ca["duplicate_reports_collapsed"],
             "ci95_low": ca["report_level_nsclc_n"],
             "ci95_high": ca["drug_entry_level_nsclc_n"],
             "p_value": ca["duration_iqr_days"],
+            "notes": f"Collapsed {ca['duplicate_reports_collapsed']} duplicate reports; median IO washout={ca['io_median_washout_days']}d",
         })
 
     label_summary = fetch_full_labels()
+    (CACHE_DIR / "dedup_meta.json").write_text(json.dumps(dedup_meta, indent=2), encoding="utf-8")
     (CACHE_DIR / "case_audits_detail.json").write_text(json.dumps(case_audits, indent=2), encoding="utf-8")
     (CACHE_DIR / "label_summary.json").write_text(json.dumps(label_summary, indent=2), encoding="utf-8")
 

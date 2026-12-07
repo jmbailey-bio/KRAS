@@ -1,4 +1,4 @@
-# KRAS Verified AI Target-Triage: Multi-Modal Oncology Audit & 1.01–2.19 Å Pan-KRAS PROTAC Design
+# KRAS Verified AI Target-Triage: Mutation-Stratified Genomics, FAERS Duplicate Forensics & In-Silico Pan-KRAS PROTAC Blueprints
 
 **Author:** Jacob M. Bailey, Independent Researcher ([ORCID 0009-0000-6433-5772](https://orcid.org/0009-0000-6433-5772))  
 **Target:** `KRAS` (`ENSG00000133703`, UniProt `P01116`, GTPase KRas)  
@@ -8,19 +8,19 @@
 
 ## Executive Highlights
 
-1. **Lineage-Divergent Broad DepMap Co-Dependencies (`N = 1,208` Lines; `depmap_kras_codependencies.csv`):**
-   * KRAS-dependent **CRC (`n = 54/63`, `85.7%`, median `−1.399`)** separates sharply from **NSCLC (`n = 60/98`, `61.2%`, median `−1.199`)** via strong CRC correlations with `RAF1` (`r = +0.672` vs. `BRAF r = −0.295`), `SHOC2` (`r = +0.629`), and `YAP1` (`63.0%` vs. `30.0%`, `r = +0.403`), plus >3-fold higher `EGFR` (`37.0%` vs. `8.3%`) and `ERBB2` (`37.0%` vs. `13.3%`) essentiality.
-   * Both lineages converge on **`BCL2L1`** (`86.7%` NSCLC, `96.3%` CRC vs. `0.0%` `BCL2`) and **`PTPN11` (SHP2)** (`76.7%` NSCLC, `66.7%` CRC) as shared survival and signaling bottlenecks.
-2. **Four-Cohort Human RNA-Seq Audit of CellGemma (`165` Profiles; `geo_kras_audit_results.csv`):**
-   * Completely refutes CellGemma's `KRAS_PROTAC` G2/M surge (`+CCNB1/+DLGAP5/+TYMS/+ZWINT`): empirical KRAS blockade across `GSE345564`, `GSE225059`, `GSE301148`, and `GSE315010` collapses all four cell-cycle transcripts (`−0.96*` to `−2.69**`).
-   * Refutes CellGemma's `−KRAS` collapse, confirming conserved ***de novo* `KRAS` mRNA rebound (`+0.37*` to `+0.78**`)** across NSCLC, CRC, and PDAC alongside adaptive `ERBB3` (`+0.55*` to `+0.97***`), `ERBB2` (`+0.30*` to `+0.41**`), `IGF1R` (`+0.34*` to `+0.40*`), and `SOS1` (`+0.28*` to `+0.53*`) induction.
-3. **Strictly NSCLC-Stratified OpenFDA FAERS (`N = 186,636`; Global `N = 21,054,159`; `faers_kras_results.csv`):**
-   * **Asymmetric IO DDI:** `Sotorasib + IO` drives **Severe Liver Failure / DILI** (`15.15%` [20/132] vs. `0.00%` [0/60] for `Adagrasib + IO`, Fisher OR `22.05`, `p = 5.34e−04`; OR `10.17` vs. `Sotorasib [no IO]`, `p = 1.60e−11`), whereas `Adagrasib + IO` reverses the signal toward **Pneumonitis / ILD** (`16.67%` [10/60] vs. `1.23%` [7/570] without IO, OR `16.09`, `p = 3.40e−07`; head-to-head `Sotorasib + IO` `5.30%` vs. `Adagrasib + IO` `16.67%`, OR `0.28`, `p = 0.0143`, `25.0%` global fatality).
-   * **Orthogonal Non-IO Toxicities:** Adagrasib leads **Nephrotoxicity / AKI** (`11.27%` NSCLC, ROR `2.86`; `22.22%` [12/54] with cetuximab vs. `1.95%` [3/154] for sotorasib + panitumumab, OR `14.38`, `p = 8.11e−06`) and **QTc / TdP** (`1.75%`, ROR `4.73`; `7.50%` with QTc drugs, OR `5.90`, `p = 0.0274`); `5.96%` (`115/1,928`) of NSCLC sotorasib reports still co-report FDA Sec 7.1-avoided PPIs/H2RAs.
-4. **1.01–2.19 Å 3D SASA, Partner Coordinate Ablation & `BasN = 0` Pan-KRAS PROTACs (`kras_pdb_sasa_summary.csv`, `kras_pdb_lysines.csv`, `kras_protac_candidates.csv`):**
-   * 2026 co-crystals `9U8J` (`G12D/Y96D`) and `9U8T` (`G12D/R68M`) prove Switch-II contact expansion (`Y96D`: `3.29 → 3.57 Å`; `R68M`: `3.01 → 3.79 Å`), whereas ON-state daraxonrasib (`9BGA`/`9AX6`) bypasses `H95`/`Y96` via CypA clamping (`48.0–48.5%` burial ablated upon CypA removal).
-   * Switch-II OFF warheads (`BI-2493 9IB5 N30`, `92.1%` SASA; `MRTX1133 7RPZ C30`, `88.0%`) position hyper-exposed `KRAS K88` (`102.5–138.0 Å²`) within `5.08–6.74 Å`—matching the experimental `9RKC` ACBI4–pVHL ternary crystal—whereas daraxonrasib `C39` faces `7–8` exposed CypA bystander lysines while pushing `KRAS K88` to `21.0 Å`.
-   * N-acylation of `BI-2493 N30` yields two programmatically CCD-verified `BasN = 0` catalytic pan-KRAS PROTAC blueprints: **`KRAS-PROTAC-3 (BI2493-VHL)`** (MW `990.23 Da`, cLogP `4.90`) and **`KRAS-PROTAC-4 (BI2493-CRBN)`** (MW `888.02 Da`, cLogP `2.77`).
+1. **Somatic `KRAS`-Stratified Broad DepMap Co-Dependencies (`N = 1,207` Unique Lines; `depmap_kras_codependencies.csv`):**
+   * Excludes engineered `A549_CRAF_KD` and stratifies strictly by DepMap 24Q4 somatic `KRAS` hotspot mutation status (`n = 35` `KRAS`-mutant NSCLC vs. `n = 34` `KRAS`-mutant CRC; `44/46` pure PDAC excluding 2 adenosquamous lines).
+   * Deconfounding `KRAS`-WT RTK-driven lines sharpens `KRAS`-mutant CRC enrichment for `RAF1` (`38.2%` vs. `11.4%`, CRC `r = +0.672` vs. `BRAF r = −0.295`), `SHOC2` (`32.4%` vs. `11.4%`, `r = +0.629`), `YAP1` (`67.6%` vs. `22.9%`, `r = +0.403`), `EGFR` (`29.4%` vs. `2.9%`), and `ERBB2` (`35.3%` vs. `8.6%`), versus NSCLC `CDK4` (`74.3%` vs. `61.8%`) and pan-epithelial `BCL2L1` (`94.3%` / `100.0%`; `86.5%` pan-cancer, noting clinical thrombocytopenia limits).
+2. **Four-Cohort Human Pharmacologic KRASi RNA-Seq Proxy Audit (`83` Unique Analyzed Profiles Within `165` Loaded; `geo_kras_audit_results.csv`):**
+   * Benchmarks `CellGemma` (`e4b-MLX-8bit`) across `GSE345564`, `GSE225059`, `GSE301148`, and `GSE315010` (`258/561` per-contrast 33-gene BH-FDR and `253/561` global 561-test BH-FDR `q < 0.05`; zero empirical KRAS-PROTAC or KRAS-KO cohorts included).
+   * Completely inverts CellGemma's `KRAS_PROTAC` G2/M surge (`CCNB1`/`DLGAP5`/`TYMS`/`ZWINT` collapse `−0.34*` to `−2.69**`), reconciles 7-day `H2122` sotorasib `KRAS −0.51*` (`q = 0.0221`) against `+0.37*` to `+0.78**` bulk `KRAS` mRNA elevation across RAS(ON)/adagrasib/MRTX1133 regimens, and shows pan-RAS(ON) `RMC-6236` beating G12C-only `RMC-6291` and sotorasib in `KEAP1`/`STK11`-mutant `NCI-H2122`.
+3. **OpenFDA FAERS Cross-Manufacturer Duplicate Forensics & Verbatim 2026 FDA Labeling (`faers_kras_results.csv`):**
+   * Downloads 100% of raw sotorasib (`3,470`) and adagrasib (`1,134`) reports (`4,586` unique `safetyreportid`s → `4,414` unique patients; `172` cross-manufacturer duplicates collapsed via Union-Find) with strict entry-level suspect filtering (`drugcharacterization == "1"`) and disjoint head-to-head arms.
+   * **Duplicate Forensics Proof:** Collapsing an 8-copy EU cluster (`EU-AFSSAPS-PP2026000230`) + 2-copy Mirati/Merck cluster completely **nullifies** the naive `Adagrasib + IO` Pneumonitis/ILD flip (`10/60 → 2/35`, `p = 0.100`; disjoint vs. `Sotorasib + IO` `p = 1.00`), and collapsing a 3-copy French polypharmacy cluster **nullifies** `Adagrasib + QTc_Drugs` (`3/40 → 1/34`, `p = 0.426`).
+   * **Surviving Signals & 2026 Labels:** **`Sotorasib + IO` `Hepatotoxicity / DILI Cluster`** survives strongly (`11.90%` [10/84] vs. `1.78%` [31/1,739] without IO, OR `7.45`, `p = 8.77e−06`; disjoint vs. `Adagrasib + IO` `12.35%` vs. `0.00%`, `0.5`-corrected OR `9.55`, borderline `p = 0.0597`), alongside balanced `Adagrasib + IO` `Broad_Hepatotoxicity` (`17.14%` vs. `2.79%`, `p = 9.37e−04`), non-IO liver vs. AKI/QTc orthogonality (contextualized by `KRAZATI Sec 5.3` `37%` overall vs. `LUMAKRAS Sec 5.1` `27%`), relative PPI/H2 co-reporting reduction (`5.50%` vs. `11.48%`, `p = 3.99e−06`), and explicit recording of **FDA's September 1, 2026 withdrawal of `KRAZATI + cetuximab` in mCRC** (KRYSTAL-10 failure; historical CRC-entry AKI `12.50%` vs. `1.87%`, `p = 0.0425`).
+4. **Experimental 1.01–2.19 Å 3D SASA, Partner Ablation & Standalone In-Silico RDKit PROTAC Triage (`kras_pdb_sasa_summary.csv`, `kras_pdb_lysines.csv`, `kras_protac_candidates.csv`):**
+   * Quantifies Switch-II OFF contacts (`Pos68` `3.01–3.79 Å`, `H95` `2.82–3.55 Å`, `Pos96` `3.27–3.57 Å`), CypA burial (`48.0–48.5` percentage points of free SASA; `58.8–59.5%` of intact-complex buried surface), `ACBI4 (9RKC)` KRAS(ON)-designed ternary geometry, and `Elironrasib (9BFX)` (`K88 = 6.55 Å`) vs. `Daraxonrasib (9BGA)` (`7–8` CypA bystander lysines, `K88 = 21.0 Å`).
+   * Standalone RDKit triage (`validate_kras_protacs_rdkit.py`, requiring zero `.cache/pdb/*.cif` files) delivers `BasN = 0` `BI-2493 N30` blueprints **`KRAS-PROTAC-3 (BI2493-VHL)`** (Avg. MW `990.23 Da`, cLogP `4.90`) and **`KRAS-PROTAC-4 (BI2493-CRBN)`** (MW `888.02 Da`, cLogP `2.77`), explicitly flagging the `Glu62` (`4.10 Å`) electrostatic affinity SAR check and `MRTX1133 C30` stereocenter.
 
 ---
 
@@ -31,7 +31,7 @@ python3 depmap_kras_analysis.py          # -> depmap_kras_codependencies.csv
 python3 geo_kras_audit.py                # -> geo_kras_audit_results.csv
 python3 faers_kras_analysis.py           # -> faers_kras_results.csv
 python3 pdb_kras_structure_sasa.py       # -> kras_pdb_sasa_summary.csv, kras_pdb_lysines.csv
-python3 validate_kras_protacs_rdkit.py   # -> kras_protac_candidates.csv, figures/Figure4_KRAS_PROTAC_2D_Structures.png
+python3 validate_kras_protacs_rdkit.py   # -> kras_protac_candidates.csv, figures/Figure4_KRAS_PROTAC_2D_Structures.png (standalone; no .cache/pdb/*.cif required)
 python3 make_kras_figures.py             # -> figures/Figure1..3.png (reads strictly from tracked CSVs)
 python3 build_pdf.py                     # -> KRAS_Verified_AI_Target_Triage_Preprint.pdf
 ```

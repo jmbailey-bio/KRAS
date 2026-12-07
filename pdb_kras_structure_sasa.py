@@ -128,7 +128,7 @@ STRUCTURES = [
     ("9BGA", 1.41, "X-ray", "2025-03-19", "KRAS G12C + Daraxonrasib (A1AHB) + CypA",      "Pan-RAS ON Tri-Complex","A1AHB", "A", ("D",),          "CypA",  "D", "C39", "N-methylpiperazine methyl (C39)"),
     ("9AX6", 1.65, "X-ray", "2024-04-17", "KRAS G12D + Daraxonrasib (A1AHB) + CypA",      "Pan-RAS ON Tri-Complex","A1AHB", "A", ("D",),          "CypA",  "D", "C39", "N-methylpiperazine methyl (C39)"),
     ("9BFX", 1.40, "X-ray", "2025-03-05", "KRAS G12C + Elironrasib (A1AOD) + CypA",       "G12C ON Tri-Complex",   "A1AOD", "A", ("D",),          "CypA",  "A", "C18", "Dimethylamino N-methyl (C18)"),
-    ("9RKC", 2.19, "X-ray", "2025-11-12", "KRAS G12D + ACBI4 (A1JHI) + pVHL:EloC:EloB",   "VHL PROTAC Ternary",    "A1JHI", "D", ("C", "B", "A"), "pVHL",  "D", "C45", "Diazepane-linker junction (C45)"),
+    ("9RKC", 2.19, "X-ray", "2025-11-12", "KRAS G12D + ACBI4 (A1JHI) + pVHL:EloC:EloB",   "VHL PROTAC Ternary (KRAS(ON) Design; GDP Crystal)", "A1JHI", "D", ("C", "B", "A"), "pVHL",  "D", "C45", "Diazepane-linker junction (C45)"),
 ]
 
 # Key Switch-II pocket & clinical resistance residues on canonical KRAS (P01116)
@@ -194,6 +194,10 @@ def main():
         tot_lig_sf = sum(v[1] for v in lig_sasa_map.values())
         tot_pct = 100.0 * tot_lig_sc / tot_lig_sf if tot_lig_sf else 0.0
         tot_pct_kras = 100.0 * tot_lig_sc_kras / tot_lig_sf if tot_lig_sf else 0.0
+        partner_burial_A2 = max(0.0, tot_lig_sc_kras - tot_lig_sc)
+        complex_buried_A2 = max(0.0, tot_lig_sf - tot_lig_sc)
+        partner_burial_pct_free = 100.0 * partner_burial_A2 / tot_lig_sf if tot_lig_sf else 0.0
+        partner_burial_pct_complex_buried = 100.0 * partner_burial_A2 / complex_buried_A2 if complex_buried_A2 else 0.0
 
         ex_list = [a for a in lig if a[0] == exit_nm]
         assert ex_list, f"Exit atom {exit_nm} missing from {pid}/{ccd}"
@@ -271,6 +275,8 @@ def main():
             "lig_sasa_free_A2": round(tot_lig_sf, 1),
             "lig_pct_exposed_complex": round(tot_pct, 1),
             "lig_pct_exposed_kras_only": round(tot_pct_kras, 1),
+            "partner_burial_pp_free_sasa": round(partner_burial_pct_free, 1),
+            "partner_burial_pct_complex_buried": round(partner_burial_pct_complex_buried, 1),
             "exit_atom": exit_nm,
             "exit_moiety": exit_desc,
             "exit_sasa_complex_A2": round(ex_sc, 2),

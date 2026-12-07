@@ -1,4 +1,4 @@
-"""Reproducible Broad DepMap CRISPR essentiality co-dependency audit for KRAS via Open Targets GraphQL v4."""
+"""Reproducible Broad DepMap CRISPR (Chronos) co-dependency audit for KRAS via Open Targets GraphQL v4 + DepMap 24Q4 somatic hotspot mutation stratification."""
 
 import csv
 import json
@@ -11,6 +11,13 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 CACHE_DIR = BASE_DIR / ".cache" / "depmap"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Official Broad DepMap 24Q4 Public somatic hotspot mutation matrix (Figshare article 27993248)
+DEPMAP_HOTSPOT_URL = "https://ndownloader.figshare.com/files/51065750"
+DEPMAP_HOTSPOT_FILE = CACHE_DIR / "OmicsSomaticMutationsMatrixHotspot.csv"
+
+# Engineered knockdown derivative excluded to prevent A549 duplicate-line inflation
+EXCLUDED_IDS = {"ACH-003012"}  # A549_CRAF_KD
 
 # Verified Ensembl IDs via Open Targets Platform GraphQL v4 (symbol asserted on response)
 GENES = {
@@ -82,6 +89,28 @@ def ot_query(sym: str, ensg: str):
     return data
 
 
+def load_hotspot_mutations() -> dict[str, dict[str, bool]]:
+    """Fetch official Broad DepMap 24Q4 somatic hotspot mutation calls (KRAS, BRAF, NRAS)."""
+    if not DEPMAP_HOTSPOT_FILE.exists():
+        req = urllib.request.Request(DEPMAP_HOTSPOT_URL, headers={"User-Agent": "jmbailey-bio-kras/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            DEPMAP_HOTSPOT_FILE.write_bytes(r.read())
+    mut_map = {}
+    with open(DEPMAP_HOTSPOT_FILE, encoding="utf-8") as f:
+        rdr = csv.reader(f)
+        hdr = next(rdr)
+        idx_kras = [i for i, h in enumerate(hdr) if h.startswith("KRAS (")][0]
+        idx_braf = [i for i, h in enumerate(hdr) if h.startswith("BRAF (")][0]
+        idx_nras = [i for i, h in enumerate(hdr) if h.startswith("NRAS (")][0]
+        for row in rdr:
+            mut_map[row[0]] = {
+                "KRAS": float(row[idx_kras]) > 0,
+                "BRAF": float(row[idx_braf]) > 0,
+                "NRAS": float(row[idx_nras]) > 0,
+            }
+    return mut_map
+
+
 def pearson(xs, ys):
     n = len(xs)
     if n < 3:
@@ -106,12 +135,25 @@ def is_crc(tis: str, dis: str) -> bool:
     return ("bowel" in tl or "colon" in tl or "colorectal" in dl or "colon" in dl or "rectal" in dl)
 
 
-def is_pdac(tis: str, dis: str) -> bool:
+def is_pancreas_all(tis: str, dis: str) -> bool:
     tl, dl = tis.lower(), dis.lower()
     return "pancreas" in tl or "pancreatic" in dl
 
 
+def is_pdac_pure(tis: str, dis: str) -> bool:
+    return is_pancreas_all(tis, dis) and ("adenosquamous" not in dis.lower())
+
+
+def pct_ess(vals: list[float]) -> float:
+    return round(100.0 * sum(v < -0.5 for v in vals) / len(vals), 1) if vals else 0.0
+
+
+def med_val(vals: list[float]) -> float:
+    return round(statistics.median(vals), 4) if vals else 0.0
+
+
 def main():
+    hotspot_mut = load_hotspot_mutations()
     gene_scores, cell_meta = {}, {}
     for sym, ensg in GENES.items():
         smap = {}
@@ -122,6 +164,8 @@ def main():
                 if ge is None:
                     continue
                 cid = sc["depmapId"]
+                if cid in EXCLUDED_IDS:
+                    continue
                 smap[cid] = float(ge)
                 if cid not in cell_meta:
                     cell_meta[cid] = (
@@ -134,101 +178,129 @@ def main():
     kras = gene_scores["KRAS"]
     kras_dep = [c for c, v in kras.items() if v < -0.5]
 
-    # Audit lung/bowel/pancreas disease strings
-    lung_dis = Counter(cell_meta[c][2] for c in kras if "lung" in cell_meta[c][1].lower())
-    bowel_dis = Counter(cell_meta[c][2] for c in kras if "bowel" in cell_meta[c][1].lower() or "colon" in cell_meta[c][2].lower())
-    panc_dis = Counter(cell_meta[c][2] for c in kras if "pancreas" in cell_meta[c][1].lower())
-    print("Lung diseases:", dict(lung_dis))
-    print("Bowel/Colon diseases:", dict(bowel_dis))
-    print("Pancreas diseases:", dict(panc_dis))
-
     nsclc_lines = [c for c in kras if is_nsclc(cell_meta[c][1], cell_meta[c][2])]
-    nsclc_dep = [c for c in nsclc_lines if kras[c] < -0.5]
     crc_lines = [c for c in kras if is_crc(cell_meta[c][1], cell_meta[c][2])]
+    panc_all_lines = [c for c in kras if is_pancreas_all(cell_meta[c][1], cell_meta[c][2])]
+    pdac_pure_lines = [c for c in kras if is_pdac_pure(cell_meta[c][1], cell_meta[c][2])]
+
+    # Verify 100% somatic hotspot annotation coverage across NSCLC, CRC, and PDAC
+    for tag, clist in [("NSCLC", nsclc_lines), ("CRC", crc_lines), ("PDAC_all", panc_all_lines)]:
+        missing = [c for c in clist if c not in hotspot_mut]
+        assert not missing, f"Missing DepMap 24Q4 hotspot calls for {tag}: {missing}"
+
+    nsclc_dep = [c for c in nsclc_lines if kras[c] < -0.5]
+    nsclc_mut = [c for c in nsclc_lines if hotspot_mut[c]["KRAS"]]
+    nsclc_mut_dep = [c for c in nsclc_mut if kras[c] < -0.5]
+    nsclc_wt = [c for c in nsclc_lines if not hotspot_mut[c]["KRAS"]]
+    nsclc_wt_dep = [c for c in nsclc_wt if kras[c] < -0.5]
+
     crc_dep = [c for c in crc_lines if kras[c] < -0.5]
-    pdac_lines = [c for c in kras if is_pdac(cell_meta[c][1], cell_meta[c][2])]
-    pdac_dep = [c for c in pdac_lines if kras[c] < -0.5]
-    nsclc_crc_lines = sorted(set(nsclc_lines) | set(crc_lines))
-    nsclc_crc_dep = [c for c in nsclc_crc_lines if kras[c] < -0.5]
+    crc_mut = [c for c in crc_lines if hotspot_mut[c]["KRAS"]]
+    crc_mut_dep = [c for c in crc_mut if kras[c] < -0.5]
+    crc_wt = [c for c in crc_lines if not hotspot_mut[c]["KRAS"]]
+    crc_wt_dep = [c for c in crc_wt if kras[c] < -0.5]
 
-    print(f"\nTotal DepMap lines with KRAS score: {len(kras)}")
-    print(f"Pan-cancer KRAS-dependent (geneEffect < -0.5): {len(kras_dep)} ({100*len(kras_dep)/len(kras):.1f}%)")
-    print(f"NSCLC lines: {len(nsclc_lines)} | NSCLC KRAS-dep: {len(nsclc_dep)} ({100*len(nsclc_dep)/len(nsclc_lines):.1f}%)")
-    print(f"CRC lines:   {len(crc_lines)} | CRC KRAS-dep:   {len(crc_dep)} ({100*len(crc_dep)/len(crc_lines):.1f}%)")
-    print(f"PDAC lines:  {len(pdac_lines)} | PDAC KRAS-dep:  {len(pdac_dep)} ({100*len(pdac_dep)/len(pdac_lines):.1f}%)")
-    print(f"NSCLC+CRC combined: {len(nsclc_crc_lines)} | KRAS-dep: {len(nsclc_crc_dep)}")
+    panc_all_dep = [c for c in panc_all_lines if kras[c] < -0.5]
+    pdac_pure_dep = [c for c in pdac_pure_lines if kras[c] < -0.5]
+    pdac_pure_mut = [c for c in pdac_pure_lines if hotspot_mut[c]["KRAS"]]
 
-    # Save lineage detail tables to .cache
-    for tag, subset in [("nsclc_kras_dep", nsclc_dep), ("crc_kras_dep", crc_dep), ("pdac_kras_dep", pdac_dep)]:
+    print(f"Total DepMap lines (excluding engineered A549_CRAF_KD): {len(kras)}")
+    print(f"Pan-cancer KRAS-dependent (geneEffect < -0.5): {len(kras_dep)} ({100*len(kras_dep)/len(kras):.1f}%, med={med_val([kras[c] for c in kras_dep]):.3f})")
+    print(f"NSCLC (n={len(nsclc_lines)}): All KRAS-dep={len(nsclc_dep)} ({100*len(nsclc_dep)/len(nsclc_lines):.1f}%, med={med_val([kras[c] for c in nsclc_dep]):.3f})")
+    print(f"  NSCLC KRAS-mut (n={len(nsclc_mut)}): KRAS-dep={len(nsclc_mut_dep)} ({100*len(nsclc_mut_dep)/len(nsclc_mut):.1f}%, med={med_val([kras[c] for c in nsclc_mut]):.3f})")
+    print(f"  NSCLC KRAS-WT  (n={len(nsclc_wt)}): KRAS-dep={len(nsclc_wt_dep)} ({100*len(nsclc_wt_dep)/len(nsclc_wt):.1f}%, med={med_val([kras[c] for c in nsclc_wt]):.3f})")
+    print(f"CRC   (n={len(crc_lines)}): All KRAS-dep={len(crc_dep)} ({100*len(crc_dep)/len(crc_lines):.1f}%, med={med_val([kras[c] for c in crc_dep]):.3f})")
+    print(f"  CRC KRAS-mut   (n={len(crc_mut)}): KRAS-dep={len(crc_mut_dep)} ({100*len(crc_mut_dep)/len(crc_mut):.1f}%, med={med_val([kras[c] for c in crc_mut]):.3f})")
+    print(f"  CRC KRAS-WT    (n={len(crc_wt)}): KRAS-dep={len(crc_wt_dep)} ({100*len(crc_wt_dep)/len(crc_wt):.1f}%, med={med_val([kras[c] for c in crc_wt]):.3f})")
+    print(f"PDAC pure (n={len(pdac_pure_lines)}, excl 2 adenosquamous): KRAS-dep={len(pdac_pure_dep)} ({100*len(pdac_pure_dep)/len(pdac_pure_lines):.1f}%), KRAS-mut={len(pdac_pure_mut)} | All pancreas={len(panc_all_dep)}/{len(panc_all_lines)}")
+
+    # Save stratified line lists to .cache
+    for tag, subset in [
+        ("nsclc_kras_mut", nsclc_mut),
+        ("nsclc_kras_wt_dep", nsclc_wt_dep),
+        ("crc_kras_mut", crc_mut),
+        ("crc_kras_wt_dep", crc_wt_dep),
+        ("pdac_pure_kras_dep", pdac_pure_dep),
+    ]:
         recs = []
         for c in sorted(subset, key=lambda x: kras[x]):
             nm, tis, dis = cell_meta[c]
-            rec = {"depmapId": c, "cellLineName": nm, "tissueName": tis, "diseaseFromSource": dis}
+            rec = {
+                "depmapId": c,
+                "cellLineName": nm,
+                "tissueName": tis,
+                "diseaseFromSource": dis,
+                "kras_hotspot_mut": int(hotspot_mut[c]["KRAS"]),
+                "braf_hotspot_mut": int(hotspot_mut[c]["BRAF"]),
+                "nras_hotspot_mut": int(hotspot_mut[c]["NRAS"]),
+            }
             for sym in GENES:
                 rec[sym] = round(gene_scores[sym][c], 4) if c in gene_scores[sym] else ""
             recs.append(rec)
         (CACHE_DIR / f"{tag}_lines.json").write_text(json.dumps(recs, indent=2), encoding="utf-8")
 
-    print("\nTop 10 NSCLC KRAS-dependent lines:")
-    for c in sorted(nsclc_dep, key=lambda x: kras[x])[:10]:
-        nm, tis, dis = cell_meta[c]
-        print(f"  {nm:12s} | KRAS={kras[c]:+.3f} | RAF1={gene_scores['RAF1'].get(c, float('nan')):+.3f} | SHOC2={gene_scores['SHOC2'].get(c, float('nan')):+.3f} | PTPN11={gene_scores['PTPN11'].get(c, float('nan')):+.3f} | BCL2L1={gene_scores['BCL2L1'].get(c, float('nan')):+.3f} | MCL1={gene_scores['MCL1'].get(c, float('nan')):+.3f}")
-
-    print("\nTop 10 CRC KRAS-dependent lines:")
-    for c in sorted(crc_dep, key=lambda x: kras[x])[:10]:
-        nm, tis, dis = cell_meta[c]
-        print(f"  {nm:12s} | KRAS={kras[c]:+.3f} | RAF1={gene_scores['RAF1'].get(c, float('nan')):+.3f} | SHOC2={gene_scores['SHOC2'].get(c, float('nan')):+.3f} | EGFR={gene_scores['EGFR'].get(c, float('nan')):+.3f} | BCL2L1={gene_scores['BCL2L1'].get(c, float('nan')):+.3f} | MCL1={gene_scores['MCL1'].get(c, float('nan')):+.3f}")
-
     rows = []
-    hdr = f"{'Gene':8s} | {'AllDep%':7s} {'AllMed':7s} | {'NSCLC%':7s} {'NSCLCMd':7s} | {'CRC%':7s} {'CRCMed':7s} | {'NC%':6s} {'NCMed':7s} | {'r_Pan':6s} {'r_NSCLC':7s} {'r_CRC':6s}"
+    hdr = f"{'Gene':8s} | {'Pan%':5s} | {'NSmut%':6s} {'NSwtD%':6s} {'NSall%':6s} | {'CRmut%':6s} {'CRwtD%':6s} {'CRall%':6s} | {'PDAC%':5s} | {'rPan':6s} {'rNS':6s} {'rCRC':6s}"
     print("\n" + hdr)
     for sym in GENES:
         sm = gene_scores[sym]
-        va = [sm[c] for c in kras_dep if c in sm]
-        vn = [sm[c] for c in nsclc_dep if c in sm]
-        vc = [sm[c] for c in crc_dep if c in sm]
-        vp = [sm[c] for c in pdac_dep if c in sm]
-        vnc = [sm[c] for c in nsclc_crc_dep if c in sm]
+        v_pan = [sm[c] for c in kras if c in sm]
+        v_all_dep = [sm[c] for c in kras_dep if c in sm]
+        v_ns_mut = [sm[c] for c in nsclc_mut if c in sm]
+        v_ns_wt_dep = [sm[c] for c in nsclc_wt_dep if c in sm]
+        v_ns_dep = [sm[c] for c in nsclc_dep if c in sm]
+        v_cr_mut = [sm[c] for c in crc_mut if c in sm]
+        v_cr_wt_dep = [sm[c] for c in crc_wt_dep if c in sm]
+        v_cr_dep = [sm[c] for c in crc_dep if c in sm]
+        v_pdac = [sm[c] for c in pdac_pure_dep if c in sm]
 
         ca = [c for c in kras if c in sm]
         cn = [c for c in nsclc_lines if c in sm]
         cc = [c for c in crc_lines if c in sm]
-        cnc = [c for c in nsclc_crc_lines if c in sm]
 
         r_all = pearson([kras[c] for c in ca], [sm[c] for c in ca])
-        r_nsclc = pearson([kras[c] for c in cn], [sm[c] for c in cn])
-        r_crc = pearson([kras[c] for c in cc], [sm[c] for c in cc])
-        r_nc = pearson([kras[c] for c in cnc], [sm[c] for c in cnc])
+        r_ns = pearson([kras[c] for c in cn], [sm[c] for c in cn])
+        r_cr = pearson([kras[c] for c in cc], [sm[c] for c in cc])
 
         row = {
             "gene": sym,
-            "all_kras_dep_n": len(va),
-            "all_kras_dep_pct": round(100.0 * sum(v < -0.5 for v in va) / len(va), 1) if va else 0.0,
-            "all_kras_dep_median": round(statistics.median(va), 4) if va else 0.0,
-            "nsclc_kras_dep_n": len(vn),
-            "nsclc_kras_dep_pct": round(100.0 * sum(v < -0.5 for v in vn) / len(vn), 1) if vn else 0.0,
-            "nsclc_kras_dep_median": round(statistics.median(vn), 4) if vn else 0.0,
-            "crc_kras_dep_n": len(vc),
-            "crc_kras_dep_pct": round(100.0 * sum(v < -0.5 for v in vc) / len(vc), 1) if vc else 0.0,
-            "crc_kras_dep_median": round(statistics.median(vc), 4) if vc else 0.0,
-            "nsclc_crc_kras_dep_n": len(vnc),
-            "nsclc_crc_kras_dep_pct": round(100.0 * sum(v < -0.5 for v in vnc) / len(vnc), 1) if vnc else 0.0,
-            "nsclc_crc_kras_dep_median": round(statistics.median(vnc), 4) if vnc else 0.0,
-            "pdac_kras_dep_n": len(vp),
-            "pdac_kras_dep_pct": round(100.0 * sum(v < -0.5 for v in vp) / len(vp), 1) if vp else 0.0,
-            "pdac_kras_dep_median": round(statistics.median(vp), 4) if vp else 0.0,
+            "pancancer_n": len(v_pan),
+            "pancancer_pct": pct_ess(v_pan),
+            "all_kras_dep_n": len(v_all_dep),
+            "all_kras_dep_pct": pct_ess(v_all_dep),
+            "all_kras_dep_median": med_val(v_all_dep),
+            "nsclc_kras_mut_n": len(v_ns_mut),
+            "nsclc_kras_mut_pct": pct_ess(v_ns_mut),
+            "nsclc_kras_mut_median": med_val(v_ns_mut),
+            "nsclc_kras_wt_dep_n": len(v_ns_wt_dep),
+            "nsclc_kras_wt_dep_pct": pct_ess(v_ns_wt_dep),
+            "nsclc_kras_wt_dep_median": med_val(v_ns_wt_dep),
+            "nsclc_kras_dep_n": len(v_ns_dep),
+            "nsclc_kras_dep_pct": pct_ess(v_ns_dep),
+            "nsclc_kras_dep_median": med_val(v_ns_dep),
+            "crc_kras_mut_n": len(v_cr_mut),
+            "crc_kras_mut_pct": pct_ess(v_cr_mut),
+            "crc_kras_mut_median": med_val(v_cr_mut),
+            "crc_kras_wt_dep_n": len(v_cr_wt_dep),
+            "crc_kras_wt_dep_pct": pct_ess(v_cr_wt_dep),
+            "crc_kras_wt_dep_median": med_val(v_cr_wt_dep),
+            "crc_kras_dep_n": len(v_cr_dep),
+            "crc_kras_dep_pct": pct_ess(v_cr_dep),
+            "crc_kras_dep_median": med_val(v_cr_dep),
+            "pdac_pure_kras_dep_n": len(v_pdac),
+            "pdac_pure_kras_dep_pct": pct_ess(v_pdac),
+            "pdac_pure_kras_dep_median": med_val(v_pdac),
             "pearson_r_with_KRAS_pancancer": round(r_all, 4),
-            "pearson_r_with_KRAS_nsclc": round(r_nsclc, 4),
-            "pearson_r_with_KRAS_crc": round(r_crc, 4),
-            "pearson_r_with_KRAS_nsclc_crc": round(r_nc, 4),
+            "pearson_r_with_KRAS_nsclc": round(r_ns, 4),
+            "pearson_r_with_KRAS_crc": round(r_cr, 4),
         }
         rows.append(row)
         print(
-            f"{sym:8s} | {row['all_kras_dep_pct']:6.1f}% {row['all_kras_dep_median']:+7.3f} | "
-            f"{row['nsclc_kras_dep_pct']:6.1f}% {row['nsclc_kras_dep_median']:+7.3f} | "
-            f"{row['crc_kras_dep_pct']:6.1f}% {row['crc_kras_dep_median']:+7.3f} | "
-            f"{row['nsclc_crc_kras_dep_pct']:5.1f}% {row['nsclc_crc_kras_dep_median']:+7.3f} | "
-            f"{row['pearson_r_with_KRAS_pancancer']:+6.3f} {row['pearson_r_with_KRAS_nsclc']:+7.3f} {row['pearson_r_with_KRAS_crc']:+6.3f}"
+            f"{sym:8s} | {row['pancancer_pct']:4.1f}% | "
+            f"{row['nsclc_kras_mut_pct']:5.1f}% {row['nsclc_kras_wt_dep_pct']:5.1f}% {row['nsclc_kras_dep_pct']:5.1f}% | "
+            f"{row['crc_kras_mut_pct']:5.1f}% {row['crc_kras_wt_dep_pct']:5.1f}% {row['crc_kras_dep_pct']:5.1f}% | "
+            f"{row['pdac_pure_kras_dep_pct']:4.1f}% | "
+            f"{row['pearson_r_with_KRAS_pancancer']:+6.3f} {row['pearson_r_with_KRAS_nsclc']:+6.3f} {row['pearson_r_with_KRAS_crc']:+6.3f}"
         )
 
     out_csv = BASE_DIR / "depmap_kras_codependencies.csv"
@@ -236,7 +308,7 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    print(f"\nSaved {len(rows)} gene rows to {out_csv}")
+    print(f"\nSaved {len(rows)} stratified gene rows to {out_csv}")
 
 
 if __name__ == "__main__":

@@ -1,22 +1,20 @@
-"""RDKit physicochemical validation, programmatic CCD exit-atom verification, and 2D structure rendering for KRAS clinical inhibitors and 6 anchored KRAS PROTACs."""
+"""RDKit in-silico physicochemical validation, standalone CCD/CSV exit-atom verification, and 2D structure rendering for KRAS clinical inhibitors and 6 anchored KRAS PROTACs."""
 
 import csv
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 from rdkit import Chem
 from rdkit.Chem import Crippen, Descriptors, Draw, rdCoordGen, rdDepictor, rdMolDescriptors
-
-import pdb_kras_structure_sasa as sasa_mod
 
 BASE_DIR = Path(__file__).resolve().parent
 FIG_DIR = BASE_DIR / "figures"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
 
-# Exact clinical reference SMILES taken verbatim from RCSB CCD (with intact unreacted acrylamide for covalent G12C):
+# Exact clinical reference SMILES verified against RCSB CCD (with intact unreacted acrylamide for covalent G12C):
 #   6OIM (MOV: sotorasib adduct -> intact clinical acrylamide),
 #   6UT0 (M1X: adagrasib adduct -> intact clinical 2-fluoroacrylamide),
-#   7RPZ (6IC: MRTX1133 non-covalent G12D),
+#   7RPZ (6IC: MRTX1133 non-covalent G12D; discontinued NCT05737706),
 #   9IB5 (VU6: BI-2493 non-covalent pan-KRAS),
 #   9BGA (A1AHB: daraxonrasib / RMC-6236 pan-RAS(ON) tri-complex)
 SOTORASIB_SMI    = "C=CC(=O)N1CCN([C@H](C1)C)C2=NC(=O)N(c3c2cc(c(n3)c4c(cccc4F)O)F)c5c(ccnc5C(C)C)C"
@@ -31,7 +29,7 @@ DARAXONRASIB_SMI = "CCn1c2ccc-3cc2c(c1c4cc(cnc4[C@H](C)OC)N5CCN(CC5)C)CC(COC(=O)
 VHL_AMIDE = "C(=O)N[C@@H](C(C)(C)C)C(=O)N%11C[C@H](O)C[C@H]%11C(=O)NCc%11ccc(-c%12scnc%12C)cc%11"
 CRBN_PIP  = "N%11CCN(c%12ccc%13c(c%12)CN(C%12CCC(=O)NC%12=O)C%13=O)CC%11"
 
-# Series 1: Non-covalent KRAS G12D MRTX1133 anchored strictly at 7RPZ 6IC C30 (hexahydropyrrolizine C6; 88.0% SASA)
+# Series 1: Non-covalent KRAS G12D MRTX1133 anchored strictly at 7RPZ 6IC C30 (hexahydropyrrolizine C6; 88.0% SASA; introduces unspecified C30 stereocenter)
 MRTX_PRE = "C#Cc1c(ccc2c1c(cc(c2)O)c3c(c4c(cn3)c(nc(n4)OC[C@@]56CC("
 MRTX_SUF = ")CN5C[C@@H](C6)F)N7C[C@H]8CC[C@@H](C7)N8)F)F"
 
@@ -43,53 +41,61 @@ BI2493_SUF = ")CCN1c2nccc(n2)c3c4c(on3)[C@@]5(CCC4)CCCc6c5c(c(s6)N)C#N"
 ADA_VHL_PROTAC   = f"C=C(C(=O)N1CCN(C[C@@H]1CC#N)c2c3c(nc(n2)OC[C@@H]4CCCN4CCOC{VHL_AMIDE})CN(CC3)c5cccc6c5c(ccc6)Cl)F"
 SOTO_CRBN_PROTAC = f"C=CC(=O)N1CCN([C@H](C1)C)C2=NC(=O)N(c3c2cc(c(n3)c4c(cccc4F)O)F)c5c(cc(OCC(=O){CRBN_PIP})nc5C(C)C)C"
 
-# Tuple: (name, smiles, series, warhead, e3_ligase, ref_pdb, ref_ccd, kras_ch, partner_chs, lig_ch, expected_exit, design_note)
+# Standalone warhead exit-atom topological signatures (unique single-atom SMARTS on exact RCSB CCD warhead SMILES, no .cache/pdb/*.cif required)
+WARHEAD_EXIT_SPECS = {
+    ("7RPZ", "6IC"):  (MRTX1133_SMI,  "[CH2;R1]([CH2;R1][N;R2])[CH2;R1][C;R2](CO)", "C30"),
+    ("9IB5", "VU6"):  (BI2493_SMI,    "[NH1;R1]1[CH2;R1][CH1;R1](C)[N;R1][CH2;R1][CH2;R1]1", "N30"),
+    ("6UT0", "M1X"):  (ADAGRASIB_SMI, "[CH3][N;R1]1[CH2;R1][CH2;R1][CH2;R1][CH1;R1]1CO", "C37"),
+    ("6OIM", "MOV"):  (SOTORASIB_SMI, "[cH1]1[n][c](C(C)C)[c]([n])[c](C)[cH1]1", "C11"),
+}
+
+# Tuple: (name, smiles, series, warhead, e3_ligase, ref_pdb, ref_ccd, expected_exit, design_note)
 CANDIDATES = [
-    ("Sotorasib (Ref, 6OIM)",    SOTORASIB_SMI,    "Ref Clinical (FDA)",   "Sotorasib (MOV)",     "None",
-     None, None, None, None, None, None,
-     "Covalent KRAS G12C OFF clinical reference (pyridine C11 exit 54.0% SASA)"),
-    ("Adagrasib (Ref, 6UT0)",    ADAGRASIB_SMI,    "Ref Clinical (FDA)",   "Adagrasib (M1X)",     "None",
-     None, None, None, None, None, None,
-     "Covalent KRAS G12C OFF clinical reference (pyrrolidine C37 exit 88.8% SASA; BasN=1)"),
-    ("MRTX1133 (Ref, 7RPZ)",     MRTX1133_SMI,     "Ref Clinical (Ph1/2)", "MRTX1133 (6IC)",      "None",
-     None, None, None, None, None, None,
-     "Non-covalent KRAS G12D OFF reference (pyrrolizidine C30 exit 88.0% SASA; BasN=2)"),
-    ("BI-2493 (Ref, 9IB5)",      BI2493_SMI,       "Ref Preclinical",      "BI-2493 (VU6)",       "None",
-     None, None, None, None, None, None,
-     "Non-covalent pan-KRAS OFF reference (piperazine NH N30 exit 92.1% SASA; MW 461.6)"),
-    ("Daraxonrasib (Ref, 9BGA)", DARAXONRASIB_SMI, "Ref Clinical (Ph3)",   "RMC-6236 (A1AHB)",    "None",
-     None, None, None, None, None, None,
-     "Pan-RAS(ON) CypA tri-complex reference (bRo5 macrocycle; C39 faces 7-8 CypA lysines)"),
+    ("Sotorasib (Ref, 6OIM)",    SOTORASIB_SMI,    "Ref Clinical (FDA)",                "Sotorasib (MOV)",     "None",
+     None, None, None,
+     "Covalent KRAS G12C OFF clinical reference (pyridine C11 exit 54.0% SASA; BasN=0)"),
+    ("Adagrasib (Ref, 6UT0)",    ADAGRASIB_SMI,    "Ref Clinical (FDA NSCLC)",          "Adagrasib (M1X)",     "None",
+     None, None, None,
+     "Covalent KRAS G12C OFF clinical reference (pyrrolidine C37 exit 88.8% SASA; BasN=1; CRC withdrawn Sep 2026)"),
+    ("MRTX1133 (Ref, 7RPZ)",     MRTX1133_SMI,     "Ref Discontinued (NCT05737706)",    "MRTX1133 (6IC)",      "None",
+     None, None, None,
+     "Non-covalent KRAS G12D OFF reference (discontinued Ph1/2 NCT05737706 formulation/PK; C30 88.0% SASA; BasN=2)"),
+    ("BI-2493 (Ref, 9IB5)",      BI2493_SMI,       "Ref Preclinical",                   "BI-2493 (VU6)",       "None",
+     None, None, None,
+     "Non-covalent pan-KRAS OFF reference (piperazine NH N30 exit 92.1% SASA; MW 461.60; BasN=1)"),
+    ("Daraxonrasib (Ref, 9BGA)", DARAXONRASIB_SMI, "Ref Clinical (Ph3)",                "RMC-6236 (A1AHB)",    "None",
+     None, None, None,
+     "Pan-RAS(ON) CypA tri-complex reference (bRo5 macrocycle; C39 faces 7-8 CypA lysines; K88 at 21.0 A)"),
     ("KRAS-PROTAC-1 (MRTX1133-VHL)",
      MRTX_PRE + "OCCOC" + VHL_AMIDE + MRTX_SUF,
      "Series 1 (G12D Reversible)", "MRTX1133 (7RPZ C30)", "VHL (VH032)",
-     "7RPZ", "6IC", "A", (), "A", "C30",
-     "Catalytic G12D non-IMiD VHL design at C30 (88.0% SASA; K88 at 5.08 A); inherits 2 basic warhead amines"),
+     "7RPZ", "6IC", "C30",
+     "Catalytic G12D VHL design at C30 (88.0% SASA; K88 5.08 A); new unspecified C30 stereocenter (diastereomers); BasN=2 hERG flag"),
     ("KRAS-PROTAC-2 (MRTX1133-CRBN)",
      MRTX_PRE + "OCC(=O)" + CRBN_PIP + MRTX_SUF,
      "Series 1 (G12D Reversible)", "MRTX1133 (7RPZ C30)", "CRBN (Lenalidomide C5)",
-     "7RPZ", "6IC", "A", (), "A", "C30",
-     "Catalytic G12D CRBN design at C30 (88.0% SASA); racemic glutarimide; 2 basic warhead amines"),
+     "7RPZ", "6IC", "C30",
+     "Catalytic G12D CRBN design at C30 (88.0% SASA); new unspecified C30 stereocenter + racemic glutarimide; BasN=2 hERG flag"),
     ("KRAS-PROTAC-3 (BI2493-VHL)",
      BI2493_PRE + "C(=O)COC" + VHL_AMIDE + BI2493_SUF,
      "Series 2 (Pan-KRAS Reversible)", "BI-2493 (9IB5 N30)", "VHL (VH032)",
-     "9IB5", "VU6", "A", (), "A", "N30",
-     "Catalytic pan-KRAS VHL design at N30 (92.1% SASA; K88 at 6.74 A); N-acylated BasN=0; mirrors 9RKC ACBI4"),
+     "9IB5", "VU6", "N30",
+     "Catalytic pan-KRAS VHL design at N30 (92.1% SASA; K88 6.74 A); N-acylated BasN=0 (in-silico hERG flag reduced; Glu62 4.10 A affinity risk)"),
     ("KRAS-PROTAC-4 (BI2493-CRBN)",
      BI2493_PRE + "C(=O)COCC(=O)" + CRBN_PIP + BI2493_SUF,
      "Series 2 (Pan-KRAS Reversible)", "BI-2493 (9IB5 N30)", "CRBN (Lenalidomide C5)",
-     "9IB5", "VU6", "A", (), "A", "N30",
-     "Lowest-MW catalytic pan-KRAS CRBN design at N30 (92.1% SASA); N-acylated BasN=0; racemic glutarimide"),
+     "9IB5", "VU6", "N30",
+     "Lowest-MW catalytic pan-KRAS CRBN design at N30 (92.1% SASA); N-acylated BasN=0 (Glu62 4.10 A affinity trade-off; racemic glutarimide)"),
     ("KRAS-PROTAC-5 (Adagrasib-VHL)",
      ADA_VHL_PROTAC,
      "Series 3 (G12C Covalent Control)", "Adagrasib (6UT0 C37)", "VHL (VH032)",
-     "6UT0", "M1X", "A", (), "A", "C37",
-     "Covalent G12C VHL control at C37 (88.8% SASA; K88 at 6.44 A); stoichiometric 1:1 turnover; BasN=1"),
+     "6UT0", "M1X", "C37",
+     "Covalent G12C VHL control at C37 (88.8% SASA; K88 6.44 A); stoichiometric 1:1 turnover; BasN=1"),
     ("KRAS-PROTAC-6 (Sotorasib-CRBN)",
      SOTO_CRBN_PROTAC,
      "Series 3 (G12C Covalent Control)", "Sotorasib (6OIM C11)", "CRBN (Lenalidomide C5)",
-     "6OIM", "MOV", "A", (), "A", "C11",
-     "Covalent G12C CRBN control at pyridine C11 (54.0% SASA; K88 at 10.54 A); stoichiometric 1:1; BasN=0"),
+     "6OIM", "MOV", "C11",
+     "Covalent G12C CRBN control at pyridine C11 (54.0% SASA; K88 10.54 A); stoichiometric 1:1; BasN=0"),
 ]
 
 # Rule-based aliphatic basic-amine filter (sp3 N excluding amides, sulfonamides, aryl-bound N, imides, ureas)
@@ -100,6 +106,8 @@ def in_silico_physchem_tier(mw, clogp, tpsa, bas_n, series, e3_ligase):
     if "Ref" in series:
         if mw > 700:
             return "bRo5 Macrocyclic Tri-Complex Reference"
+        if "Discontinued" in series:
+            return "Discontinued G12D Reference (BasN=2)"
         if mw > 500 or clogp >= 5.0:
             return "Ro5-Borderline Clinical Reference"
         return "Compact Ro5 Pan-KRAS Reference"
@@ -108,67 +116,93 @@ def in_silico_physchem_tier(mw, clogp, tpsa, bas_n, series, e3_ligase):
             return "Stoichiometric G12C Control (CRBN, BasN=0)"
         return "Stoichiometric G12C Control (VHL, BasN=1)"
     if bas_n == 0 and mw <= 900 and clogp <= 4.5:
-        return "Low-MW Pan-KRAS CRBN Design (BasN=0)"
+        return "Low-MW Pan-KRAS CRBN Blueprint (BasN=0; Glu62 SAR Check)"
     if bas_n == 0 and "VHL" in e3_ligase:
-        return "Lead Pan-KRAS VHL Design (Non-IMiD, BasN=0)"
+        return "Lead Pan-KRAS VHL Blueprint (Non-IMiD, BasN=0; Glu62 SAR Check)"
     if "VHL" in e3_ligase:
-        return "High-MW G12D VHL Design (BasN=2; hERG Watch)"
-    return "Moderate-MW G12D CRBN Design (BasN=2; hERG Watch)"
+        return "High-MW G12D VHL Blueprint (BasN=2; C30 Diastereomers)"
+    return "Moderate-MW G12D CRBN Blueprint (BasN=2; C30 Diastereomers)"
 
 
-def cif_ligand_graph(pid: str, ccd: str, kras_ch: str, partner_chs: tuple[str, ...], lig_ch: str):
-    """Build an RDKit heavy-atom connectivity graph from the PDB mmCIF ligand with exact CCD atom names."""
-    cif_p = BASE_DIR / ".cache" / "pdb" / f"{pid}.cif"
-    _, lig = sasa_mod.parse_cif_complex(cif_p, ccd, kras_ch, partner_chs, lig_ch)
-    rw = Chem.RWMol()
-    for anm, el, _ in lig:
-        atom = Chem.Atom(el.capitalize())
-        atom.SetProp("ccd_name", anm)
-        rw.AddAtom(atom)
-    for i in range(len(lig)):
-        for j in range(i + 1, len(lig)):
-            d = sasa_mod.dist(lig[i][2], lig[j][2])
-            max_b = 1.95 if (lig[i][1] in ("S", "CL", "BR") or lig[j][1] in ("S", "CL", "BR")) else 1.70
-            if d < max_b:
-                rw.AddBond(i, j, Chem.BondType.SINGLE)
-    return rw.GetMol()
+def verify_protac_exit_standalone(mol, pid: str, ccd: str, expected_exit: str) -> str:
+    """Verify strictly from the official RCSB CCD warhead SMILES (and optional cached mmCIF cross-check) that linker attaches ONLY at expected_exit."""
+    warhead_smi, exit_smarts, spec_exit = WARHEAD_EXIT_SPECS[(pid, ccd)]
+    assert spec_exit == expected_exit, f"Spec exit {spec_exit} != CSV exit {expected_exit}"
+    wh_mol = Chem.MolFromSmiles(warhead_smi)
+    assert wh_mol is not None
+    q_exit = Chem.MolFromSmarts(exit_smarts)
+    em = wh_mol.GetSubstructMatches(q_exit)
+    assert len(em) == 1, f"Expected unique exit atom match for {pid}/{ccd}, got {len(em)}"
+    exit_idx = em[0][0]
 
+    # Single-bond topological embedding check so amide/ether attachment on exit atom preserves full heavy-atom warhead graph
+    def to_single_graph(m):
+        rw = Chem.RWMol(m)
+        for b in rw.GetBonds():
+            b.SetBondType(Chem.BondType.SINGLE)
+            b.SetIsAromatic(False)
+        for a in rw.GetAtoms():
+            a.SetIsAromatic(False)
+        return rw.GetMol()
 
-def verify_protac_exit_atom(mol, pid: str, ccd: str, kras_ch: str, partner_chs: tuple[str, ...], lig_ch: str, expected_exit: str) -> str:
-    """Assert that the PROTAC linker attaches strictly at the exact CCD exit atom reported in kras_pdb_sasa_summary.csv."""
-    ref_g = cif_ligand_graph(pid, ccd, kras_ch, partner_chs, lig_ch)
-    pmol_single = Chem.RWMol(mol)
-    for b in pmol_single.GetBonds():
-        b.SetBondType(Chem.BondType.SINGLE)
-        b.SetIsAromatic(False)
-    for a in pmol_single.GetAtoms():
-        a.SetIsAromatic(False)
-    pmol_single = pmol_single.GetMol()
-
-    matches = pmol_single.GetSubstructMatches(ref_g)
-    assert matches, f"CCD heavy-atom graph for {pid}/{ccd} not embedded in PROTAC"
+    wh_g = to_single_graph(wh_mol)
+    p_g = to_single_graph(mol)
+    matches = p_g.GetSubstructMatches(wh_g)
+    assert matches, f"Warhead graph for {pid}/{ccd} not embedded in PROTAC"
     best_attached = None
     for match in matches:
         mset = set(match)
         attached = set()
-        for ref_i, p_i in enumerate(match):
-            for nb in pmol_single.GetAtomWithIdx(p_i).GetNeighbors():
+        for w_i, p_i in enumerate(match):
+            for nb in p_g.GetAtomWithIdx(p_i).GetNeighbors():
                 if nb.GetIdx() not in mset:
-                    attached.add(ref_g.GetAtomWithIdx(ref_i).GetProp("ccd_name"))
+                    attached.add(w_i)
         if best_attached is None or len(attached) < len(best_attached):
             best_attached = attached
-    assert best_attached == {expected_exit}, (
-        f"Exit-atom mismatch for {pid}/{ccd}: PROTAC attaches at {best_attached}, expected {{{expected_exit}}}"
+    assert best_attached == {exit_idx}, (
+        f"Standalone exit-atom mismatch for {pid}/{ccd}: attached at warhead idx {best_attached}, expected {{{exit_idx}}}"
     )
-    return next(iter(best_attached))
+
+    # Optional cross-check against cached mmCIF coordinates when present
+    cif_p = BASE_DIR / ".cache" / "pdb" / f"{pid}.cif"
+    if cif_p.exists():
+        import pdb_kras_structure_sasa as sasa_mod
+        _, lig = sasa_mod.parse_cif_complex(cif_p, ccd, "A", (), "A")
+        rw = Chem.RWMol()
+        for anm, el, _ in lig:
+            atom = Chem.Atom(el.capitalize())
+            atom.SetProp("ccd_name", anm)
+            rw.AddAtom(atom)
+        for i in range(len(lig)):
+            for j in range(i + 1, len(lig)):
+                d = sasa_mod.dist(lig[i][2], lig[j][2])
+                max_b = 1.95 if (lig[i][1] in ("S", "CL", "BR") or lig[j][1] in ("S", "CL", "BR")) else 1.70
+                if d < max_b:
+                    rw.AddBond(i, j, Chem.BondType.SINGLE)
+        ref_g = rw.GetMol()
+        cmatches = p_g.GetSubstructMatches(ref_g)
+        assert cmatches, f"mmCIF graph for {pid}/{ccd} not embedded in PROTAC"
+        best_c = None
+        for match in cmatches:
+            mset = set(match)
+            att = set()
+            for r_i, p_i in enumerate(match):
+                for nb in p_g.GetAtomWithIdx(p_i).GetNeighbors():
+                    if nb.GetIdx() not in mset:
+                        att.add(ref_g.GetAtomWithIdx(r_i).GetProp("ccd_name"))
+            if best_c is None or len(att) < len(best_c):
+                best_c = att
+        assert best_c == {expected_exit}, f"mmCIF exit mismatch {best_c} != {{{expected_exit}}}"
+    return expected_exit
 
 
-def load_unicode_bold_font(size: int):
-    for fp in (
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/Library/Fonts/Arial Unicode.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-    ):
+def load_font(size: int, bold: bool = True):
+    cands = (
+        ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/System/Library/Fonts/Helvetica.ttc")
+        if bold else
+        ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc")
+    )
+    for fp in cands:
         if Path(fp).exists():
             try:
                 return ImageFont.truetype(fp, size)
@@ -177,43 +211,78 @@ def load_unicode_bold_font(size: int):
     return ImageFont.load_default()
 
 
-def render_grid(mols, legends, mols_per_row: int, sub_size: tuple[int, int]):
-    prepared = []
-    for m in mols:
-        m2 = Chem.Mol(m)
-        try:
-            rdCoordGen.AddCoords(m2)
-        except Exception:
-            rdDepictor.Compute2DCoords(m2)
-        prepared.append(m2)
+def render_tight_cell(mol, legend_lines: list[str], cell_w: int, cell_h: int, fill_frac: float = 0.84) -> Image.Image:
+    """Render a molecule tightly cropped and scaled to fill ~78-85% of cell width with crisp centered legend."""
+    m2 = Chem.Mol(mol)
+    try:
+        rdCoordGen.AddCoords(m2)
+    except Exception:
+        rdDepictor.Compute2DCoords(m2)
+
+    # Render high-res raw structure with minimal padding, then autocrop whitespace and rescale cleanly
+    raw_w, raw_h = cell_w * 2, cell_h * 2
     opts = Draw.MolDrawOptions()
-    opts.legendFontSize = 18
-    opts.bondLineWidth = 2.0
+    opts.bondLineWidth = 3.2
     opts.addStereoAnnotation = True
-    opts.padding = 0.08
-    img = Draw.MolsToGridImage(
-        prepared,
-        molsPerRow=mols_per_row,
-        subImgSize=sub_size,
-        legends=legends,
-        drawOptions=opts,
-        returnPNG=False,
-    )
-    return img.convert("RGB")
+    opts.padding = 0.02
+    opts.minFontSize = 18
+    raw = Draw.MolToImage(m2, size=(raw_w, raw_h), options=opts).convert("RGB")
+
+    bg = Image.new("RGB", raw.size, (255, 255, 255))
+    diff = ImageChops.difference(raw, bg)
+    bbox = diff.getbbox()
+    cropped = raw.crop(bbox) if bbox else raw
+
+    legend_h = 58
+    pad_x = int(cell_w * (1.0 - fill_frac) / 2.0)
+    pad_top = 12
+    avail_w = cell_w - 2 * pad_x
+    avail_h = cell_h - legend_h - pad_top - 8
+
+    scale = min(avail_w / cropped.width, avail_h / cropped.height)
+    new_w = max(1, int(round(cropped.width * scale)))
+    new_h = max(1, int(round(cropped.height * scale)))
+    resized = cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+    cell = Image.new("RGB", (cell_w, cell_h), (255, 255, 255))
+    ox = (cell_w - new_w) // 2
+    oy = pad_top + (avail_h - new_h) // 2
+    cell.paste(resized, (ox, oy))
+
+    draw = ImageDraw.Draw(cell)
+    f_title = load_font(20, bold=True)
+    f_sub = load_font(18, bold=False)
+    y_txt = cell_h - legend_h + 4
+    for idx, ln in enumerate(legend_lines):
+        fnt = f_title if idx == 0 else f_sub
+        tb = draw.textbbox((0, 0), ln, font=fnt)
+        tw = tb[2] - tb[0]
+        draw.text(((cell_w - tw) // 2, y_txt), ln, fill=(15, 23, 42) if idx == 0 else (51, 65, 85), font=fnt)
+        y_txt += 24
+    return cell
+
+
+def compose_grid(cells: list[Image.Image], ncols: int, cell_w: int, cell_h: int) -> Image.Image:
+    nrows = (len(cells) + ncols - 1) // ncols
+    grid = Image.new("RGB", (ncols * cell_w, nrows * cell_h), (255, 255, 255))
+    for i, c in enumerate(cells):
+        r, col = divmod(i, ncols)
+        grid.paste(c, (col * cell_w, r * cell_h))
+    return grid
 
 
 def main():
     sasa_exit_map = {}
-    with open(BASE_DIR / "kras_pdb_sasa_summary.csv") as f:
+    with open(BASE_DIR / "kras_pdb_sasa_summary.csv", encoding="utf-8") as f:
         for r in csv.DictReader(f):
             sasa_exit_map[(r["pdb_id"], r["ligand_ccd"])] = (r["exit_atom"], float(r["exit_pct_exposed"]))
 
     core_vhl  = Chem.MolFromSmiles("CC(C)(C)C(NC=O)C(=O)N1CC(O)CC1C(=O)NCc1ccc(-c2scnc2C)cc1")
     core_crbn = Chem.MolFromSmiles("O=C1CCC(N2Cc3cc(N4CCNCC4)ccc3C2=O)C(=O)N1")
 
-    rows, ref_mols, ref_legs, pro_mols, pro_legs = [], [], [], [], []
-    print(f"{'Candidate':32s} | {'Exit':5s} | {'Formula':20s} | {'MW':7s} | {'cLogP':5s} | {'TPSA':5s} | {'HBD':3s} | {'HBA':3s} | {'Rot':3s} | {'BasN':4s} | {'In-Silico Tier'}")
-    for name, smi, ser, wh, e3, ref_pdb, ref_ccd, kras_ch, partner_chs, lig_ch, exp_exit, note in CANDIDATES:
+    rows, ref_cells, pro_cells = [], [], []
+    print(f"{'Candidate':32s} | {'Exit':5s} | {'Formula':20s} | {'AvgMW':7s} | {'ExactM':7s} | {'cLogP':5s} | {'TPSA':5s} | {'HBD':3s} | {'HBA':3s} | {'Rot':3s} | {'BasN':4s}")
+    for name, smi, ser, wh, e3, ref_pdb, ref_ccd, exp_exit, note in CANDIDATES:
         mol = Chem.MolFromSmiles(smi)
         assert mol is not None, f"INVALID SMILES for {name}: {smi}"
         if "VHL" in e3:
@@ -226,12 +295,13 @@ def main():
         if ref_pdb is not None:
             csv_exit, csv_pct = sasa_exit_map[(ref_pdb, ref_ccd)]
             assert csv_exit == exp_exit, f"CSV exit atom {csv_exit} != expected {exp_exit} for {ref_pdb}/{ref_ccd}"
-            verified_exit = verify_protac_exit_atom(mol, ref_pdb, ref_ccd, kras_ch, partner_chs, lig_ch, csv_exit)
+            verified_exit = verify_protac_exit_standalone(mol, ref_pdb, ref_ccd, csv_exit)
             verified_sasa_pct = csv_pct
 
         can = Chem.MolToSmiles(mol, isomericSmiles=True, canonical=True)
         form = rdMolDescriptors.CalcMolFormula(mol)
         mw = round(Descriptors.MolWt(mol), 2)
+        exact_m = round(Descriptors.ExactMolWt(mol), 2)
         lp = round(Crippen.MolLogP(mol), 2)
         tp = round(rdMolDescriptors.CalcTPSA(mol), 1)
         hbd = rdMolDescriptors.CalcNumHBD(mol)
@@ -240,7 +310,7 @@ def main():
         bas_n = len(mol.GetSubstructMatches(BASIC_AMINE_SMARTS))
         tier = in_silico_physchem_tier(mw, lp, tp, bas_n, ser, e3)
 
-        print(f"{name:32s} | {verified_exit:5s} | {form:20s} | {mw:7.2f} | {lp:5.2f} | {tp:5.1f} | {hbd:3d} | {hba:3d} | {rot:3d} | {bas_n:4d} | {tier}")
+        print(f"{name:32s} | {verified_exit:5s} | {form:20s} | {mw:7.2f} | {exact_m:7.2f} | {lp:5.2f} | {tp:5.1f} | {hbd:3d} | {hba:3d} | {rot:3d} | {bas_n:4d}")
         rows.append({
             "candidate": name,
             "series": ser,
@@ -251,6 +321,7 @@ def main():
             "canonical_smiles": can,
             "formula": form,
             "mw": mw,
+            "exact_mass": exact_m,
             "clogp": lp,
             "tpsa": tp,
             "hbd": hbd,
@@ -260,42 +331,39 @@ def main():
             "in_silico_physchem_tier": tier,
             "design_note": note,
         })
-        leg = f"{name}\nMW {mw:.0f} | TPSA {tp:.0f} | cLogP {lp:.2f} | BasN {bas_n}"
+        leg_lines = [name, f"MW {mw:.0f} Da | TPSA {tp:.0f} Å² | cLogP {lp:.2f} | BasN {bas_n}"]
         if "Ref" in ser and "Daraxonrasib" not in name:
-            ref_mols.append(mol)
-            ref_legs.append(leg)
+            ref_cells.append(render_tight_cell(mol, leg_lines, cell_w=540, cell_h=370, fill_frac=0.80))
         elif "Ref" not in ser:
-            pro_mols.append(mol)
-            pro_legs.append(leg)
+            pro_cells.append(render_tight_cell(mol, leg_lines, cell_w=1080, cell_h=430, fill_frac=0.84))
 
     out_csv = BASE_DIR / "kras_protac_candidates.csv"
     with open(out_csv, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    print(f"\nSaved {len(rows)} validated compounds (6 programmatically CCD-verified PROTACs) to {out_csv}")
+    print(f"\nSaved {len(rows)} validated compounds (6 standalone CCD-verified PROTACs) to {out_csv}")
 
-    # Wide 2-panel 300-DPI Figure 4 (Panel A: 4 Switch-II reference warheads; Panel B: 2-col x 3-row PROTAC grid)
-    panel_a = render_grid(ref_mols, ref_legs, mols_per_row=4, sub_size=(540, 400))
-    panel_b = render_grid(pro_mols, pro_legs, mols_per_row=2, sub_size=(1080, 440))
+    panel_a = compose_grid(ref_cells, ncols=4, cell_w=540, cell_h=370)
+    panel_b = compose_grid(pro_cells, ncols=2, cell_w=1080, cell_h=430)
 
     W = max(panel_a.width, panel_b.width)
-    banner_h = 56
-    pad = 16
+    banner_h = 54
+    pad = 14
     H = banner_h + panel_a.height + pad + banner_h + panel_b.height + pad
     canvas = Image.new("RGB", (W, H), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
-    f_hdr = load_unicode_bold_font(26)
+    f_hdr = load_font(25, bold=True)
 
     y = 0
     draw.rectangle([0, y, W, y + banner_h], fill=(241, 245, 249))
-    draw.text((22, y + 14), "A. Switch-II Clinical & Preclinical KRAS Warheads (Exact RCSB CCD Graphs; MW in Da, TPSA in Å²)", fill=(15, 23, 42), font=f_hdr)
+    draw.text((22, y + 13), "A. Switch-II Clinical & Preclinical KRAS Warheads (Exact RCSB CCD Graphs; Avg. MW in Da, TPSA in Å²)", fill=(15, 23, 42), font=f_hdr)
     y += banner_h
     canvas.paste(panel_a, ((W - panel_a.width) // 2, y))
     y += panel_a.height + pad
 
     draw.rectangle([0, y, W, y + banner_h], fill=(241, 245, 249))
-    draw.text((22, y + 14), "B. Six Programmatically CCD-Verified KRAS PROTACs (Series 1: G12D MRTX1133 | Series 2: Pan-KRAS BI-2493 | Series 3: G12C Controls)", fill=(15, 23, 42), font=f_hdr)
+    draw.text((22, y + 13), "B. Six In-Silico CCD-Anchored KRAS PROTAC Blueprints (Series 1: G12D MRTX1133 | Series 2: Pan-KRAS BI-2493 | Series 3: G12C Controls)", fill=(15, 23, 42), font=f_hdr)
     y += banner_h
     canvas.paste(panel_b, ((W - panel_b.width) // 2, y))
 
