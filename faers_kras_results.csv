@@ -1,0 +1,139 @@
+analysis_type,stratum,drug_or_comparison,endpoint,group1_n,group1_events,group1_pct,group2_n,group2_events,group2_pct,ror_or_fisher_or,ci95_low,ci95_high,p_value
+Comparator_ROR,Global,sotorasib,Broad_Hepatotoxicity,3460,441,12.75,21050699,324292,1.54,9.34,8.45,10.32,
+Comparator_ROR,Global,sotorasib,Severe_Liver_Failure,3460,71,2.05,21050699,104589,0.5,4.2,3.32,5.31,
+Comparator_ROR,Global,sotorasib,Pneumonitis_ILD,3460,64,1.85,21050699,99776,0.47,3.96,3.09,5.07,
+Comparator_ROR,Global,sotorasib,QTc_TdP,3460,12,0.35,21050699,66160,0.31,1.1,0.63,1.95,
+Comparator_ROR,Global,sotorasib,Diarrhea_Colitis,3460,375,10.84,21050699,782157,3.72,3.15,2.83,3.51,
+Comparator_ROR,Global,sotorasib,Nephrotoxicity_AKI,3460,56,1.62,21050699,414004,1.97,0.82,0.63,1.07,
+Comparator_ROR,Global,sotorasib,Severe_Rash_SCAR,3460,74,2.14,21050699,600236,2.85,0.74,0.59,0.94,
+Comparator_ROR,Global,adagrasib,Broad_Hepatotoxicity,1119,26,2.32,21053040,324707,1.54,1.52,1.03,2.24,
+Comparator_ROR,Global,adagrasib,Severe_Liver_Failure,1119,3,0.27,21053040,104657,0.5,0.54,0.17,1.67,
+Comparator_ROR,Global,adagrasib,Pneumonitis_ILD,1119,24,2.14,21053040,99816,0.47,4.6,3.07,6.89,
+Comparator_ROR,Global,adagrasib,QTc_TdP,1119,17,1.52,21053040,66155,0.31,4.89,3.03,7.9,
+Comparator_ROR,Global,adagrasib,Diarrhea_Colitis,1119,152,13.58,21053040,782380,3.72,4.07,3.43,4.83,
+Comparator_ROR,Global,adagrasib,Nephrotoxicity_AKI,1119,98,8.76,21053040,413962,1.97,4.79,3.89,5.89,
+Comparator_ROR,Global,adagrasib,Severe_Rash_SCAR,1119,45,4.02,21053040,600265,2.85,1.43,1.06,1.92,
+Comparator_ROR,Global,osimertinib,Broad_Hepatotoxicity,33111,801,2.42,21021048,323932,1.54,1.58,1.48,1.7,
+Comparator_ROR,Global,osimertinib,Severe_Liver_Failure,33111,169,0.51,21021048,104491,0.5,1.03,0.88,1.19,
+Comparator_ROR,Global,osimertinib,Pneumonitis_ILD,33111,1067,3.22,21021048,98773,0.47,7.05,6.63,7.5,
+Comparator_ROR,Global,osimertinib,QTc_TdP,33111,263,0.79,21021048,65909,0.31,2.55,2.25,2.87,
+Comparator_ROR,Global,osimertinib,Diarrhea_Colitis,33111,1923,5.81,21021048,780609,3.71,1.6,1.53,1.67,
+Comparator_ROR,Global,osimertinib,Nephrotoxicity_AKI,33111,623,1.88,21021048,413437,1.97,0.96,0.88,1.03,
+Comparator_ROR,Global,osimertinib,Severe_Rash_SCAR,33111,1306,3.94,21021048,599004,2.85,1.4,1.32,1.48,
+Comparator_ROR,Global,lorlatinib,Broad_Hepatotoxicity,7431,230,3.1,21046728,324503,1.54,2.04,1.79,2.33,
+Comparator_ROR,Global,lorlatinib,Severe_Liver_Failure,7431,52,0.7,21046728,104608,0.5,1.41,1.07,1.85,
+Comparator_ROR,Global,lorlatinib,Pneumonitis_ILD,7431,119,1.6,21046728,99721,0.47,3.42,2.85,4.1,
+Comparator_ROR,Global,lorlatinib,QTc_TdP,7431,50,0.67,21046728,66122,0.31,2.15,1.63,2.84,
+Comparator_ROR,Global,lorlatinib,Diarrhea_Colitis,7431,215,2.89,21046728,782317,3.72,0.77,0.67,0.88,
+Comparator_ROR,Global,lorlatinib,Nephrotoxicity_AKI,7431,178,2.4,21046728,413882,1.97,1.22,1.05,1.42,
+Comparator_ROR,Global,lorlatinib,Severe_Rash_SCAR,7431,96,1.29,21046728,600214,2.85,0.45,0.36,0.55,
+Comparator_ROR,Global,pembrolizumab,Broad_Hepatotoxicity,108396,6981,6.44,20945763,317752,1.52,4.47,4.36,4.58,
+Comparator_ROR,Global,pembrolizumab,Severe_Liver_Failure,108396,2193,2.02,20945763,102467,0.49,4.2,4.02,4.38,
+Comparator_ROR,Global,pembrolizumab,Pneumonitis_ILD,108396,5909,5.45,20945763,93931,0.45,12.8,12.46,13.15,
+Comparator_ROR,Global,pembrolizumab,QTc_TdP,108396,259,0.24,20945763,65913,0.31,0.76,0.67,0.86,
+Comparator_ROR,Global,pembrolizumab,Diarrhea_Colitis,108396,9431,8.7,20945763,773101,3.69,2.49,2.43,2.54,
+Comparator_ROR,Global,pembrolizumab,Nephrotoxicity_AKI,108396,6870,6.34,20945763,407190,1.94,3.41,3.33,3.5,
+Comparator_ROR,Global,pembrolizumab,Severe_Rash_SCAR,108396,6264,5.78,20945763,594046,2.84,2.1,2.05,2.16,
+Comparator_ROR,Global,docetaxel,Broad_Hepatotoxicity,68015,2237,3.29,20986144,322496,1.54,2.18,2.09,2.27,
+Comparator_ROR,Global,docetaxel,Severe_Liver_Failure,68015,543,0.8,20986144,104117,0.5,1.61,1.48,1.76,
+Comparator_ROR,Global,docetaxel,Pneumonitis_ILD,68015,1753,2.58,20986144,98087,0.47,5.63,5.37,5.91,
+Comparator_ROR,Global,docetaxel,QTc_TdP,68015,145,0.21,20986144,66027,0.31,0.68,0.58,0.8,
+Comparator_ROR,Global,docetaxel,Diarrhea_Colitis,68015,6329,9.31,20986144,776203,3.7,2.67,2.6,2.74,
+Comparator_ROR,Global,docetaxel,Nephrotoxicity_AKI,68015,1522,2.24,20986144,412538,1.97,1.14,1.08,1.2,
+Comparator_ROR,Global,docetaxel,Severe_Rash_SCAR,68015,1769,2.6,20986144,598541,2.85,0.91,0.87,0.95,
+Comparator_ROR,NSCLC,sotorasib,Broad_Hepatotoxicity,1928,322,16.7,184708,8842,4.79,3.99,3.53,4.5,
+Comparator_ROR,NSCLC,sotorasib,Severe_Liver_Failure,1928,51,2.65,184708,2124,1.15,2.34,1.76,3.09,
+Comparator_ROR,NSCLC,sotorasib,Pneumonitis_ILD,1928,43,2.23,184708,9539,5.16,0.42,0.31,0.57,
+Comparator_ROR,NSCLC,sotorasib,QTc_TdP,1928,2,0.1,184708,705,0.38,0.27,0.07,1.09,
+Comparator_ROR,NSCLC,sotorasib,Diarrhea_Colitis,1928,251,13.02,184708,17268,9.35,1.45,1.27,1.66,
+Comparator_ROR,NSCLC,sotorasib,Nephrotoxicity_AKI,1928,39,2.02,184708,7949,4.3,0.46,0.33,0.63,
+Comparator_ROR,NSCLC,sotorasib,Severe_Rash_SCAR,1928,33,1.71,184708,12641,6.84,0.24,0.17,0.33,
+Comparator_ROR,NSCLC,adagrasib,Broad_Hepatotoxicity,630,21,3.33,186006,9143,4.92,0.67,0.43,1.03,
+Comparator_ROR,NSCLC,adagrasib,Severe_Liver_Failure,630,1,0.16,186006,2174,1.17,0.13,0.02,0.96,
+Comparator_ROR,NSCLC,adagrasib,Pneumonitis_ILD,630,17,2.7,186006,9565,5.14,0.51,0.32,0.83,
+Comparator_ROR,NSCLC,adagrasib,QTc_TdP,630,11,1.75,186006,696,0.37,4.73,2.59,8.63,
+Comparator_ROR,NSCLC,adagrasib,Diarrhea_Colitis,630,106,16.83,186006,17413,9.36,1.96,1.59,2.41,
+Comparator_ROR,NSCLC,adagrasib,Nephrotoxicity_AKI,630,71,11.27,186006,7917,4.26,2.86,2.23,3.66,
+Comparator_ROR,NSCLC,adagrasib,Severe_Rash_SCAR,630,26,4.13,186006,12648,6.8,0.59,0.4,0.87,
+Comparator_ROR,NSCLC,osimertinib,Broad_Hepatotoxicity,17161,593,3.46,169475,8571,5.06,0.67,0.62,0.73,
+Comparator_ROR,NSCLC,osimertinib,Severe_Liver_Failure,17161,115,0.67,169475,2060,1.22,0.55,0.45,0.66,
+Comparator_ROR,NSCLC,osimertinib,Pneumonitis_ILD,17161,833,4.85,169475,8749,5.16,0.94,0.87,1.01,
+Comparator_ROR,NSCLC,osimertinib,QTc_TdP,17161,230,1.34,169475,477,0.28,4.81,4.11,5.64,
+Comparator_ROR,NSCLC,osimertinib,Diarrhea_Colitis,17161,1230,7.17,169475,16289,9.61,0.73,0.68,0.77,
+Comparator_ROR,NSCLC,osimertinib,Nephrotoxicity_AKI,17161,432,2.52,169475,7556,4.46,0.55,0.5,0.61,
+Comparator_ROR,NSCLC,osimertinib,Severe_Rash_SCAR,17161,904,5.27,169475,11770,6.94,0.75,0.7,0.8,
+Comparator_ROR,NSCLC,lorlatinib,Broad_Hepatotoxicity,3366,125,3.71,183270,9039,4.93,0.74,0.62,0.89,
+Comparator_ROR,NSCLC,lorlatinib,Severe_Liver_Failure,3366,25,0.74,183270,2150,1.17,0.63,0.42,0.94,
+Comparator_ROR,NSCLC,lorlatinib,Pneumonitis_ILD,3366,63,1.87,183270,9519,5.19,0.35,0.27,0.45,
+Comparator_ROR,NSCLC,lorlatinib,QTc_TdP,3366,31,0.92,183270,676,0.37,2.51,1.75,3.6,
+Comparator_ROR,NSCLC,lorlatinib,Diarrhea_Colitis,3366,98,2.91,183270,17421,9.51,0.29,0.23,0.35,
+Comparator_ROR,NSCLC,lorlatinib,Nephrotoxicity_AKI,3366,88,2.61,183270,7900,4.31,0.6,0.48,0.74,
+Comparator_ROR,NSCLC,lorlatinib,Severe_Rash_SCAR,3366,55,1.63,183270,12619,6.89,0.22,0.17,0.29,
+Comparator_ROR,NSCLC,pembrolizumab,Broad_Hepatotoxicity,23102,1624,7.03,163534,7540,4.61,1.56,1.48,1.65,
+Comparator_ROR,NSCLC,pembrolizumab,Severe_Liver_Failure,23102,494,2.14,163534,1681,1.03,2.1,1.9,2.33,
+Comparator_ROR,NSCLC,pembrolizumab,Pneumonitis_ILD,23102,2190,9.48,163534,7392,4.52,2.21,2.1,2.33,
+Comparator_ROR,NSCLC,pembrolizumab,QTc_TdP,23102,67,0.29,163534,640,0.39,0.74,0.58,0.95,
+Comparator_ROR,NSCLC,pembrolizumab,Diarrhea_Colitis,23102,1722,7.45,163534,15797,9.66,0.75,0.72,0.79,
+Comparator_ROR,NSCLC,pembrolizumab,Nephrotoxicity_AKI,23102,2059,8.91,163534,5929,3.63,2.6,2.47,2.74,
+Comparator_ROR,NSCLC,pembrolizumab,Severe_Rash_SCAR,23102,1295,5.61,163534,11379,6.96,0.79,0.75,0.84,
+Comparator_ROR,NSCLC,docetaxel,Broad_Hepatotoxicity,5676,282,4.97,180960,8882,4.91,1.01,0.9,1.14,
+Comparator_ROR,NSCLC,docetaxel,Severe_Liver_Failure,5676,42,0.74,180960,2133,1.18,0.62,0.46,0.85,
+Comparator_ROR,NSCLC,docetaxel,Pneumonitis_ILD,5676,416,7.33,180960,9166,5.07,1.48,1.34,1.64,
+Comparator_ROR,NSCLC,docetaxel,QTc_TdP,5676,17,0.3,180960,690,0.38,0.78,0.48,1.27,
+Comparator_ROR,NSCLC,docetaxel,Diarrhea_Colitis,5676,962,16.95,180960,16557,9.15,2.03,1.89,2.18,
+Comparator_ROR,NSCLC,docetaxel,Nephrotoxicity_AKI,5676,211,3.72,180960,7777,4.3,0.86,0.75,0.99,
+Comparator_ROR,NSCLC,docetaxel,Severe_Rash_SCAR,5676,189,3.33,180960,12485,6.9,0.46,0.4,0.54,
+Fisher_DDI,Global,Sotorasib+IO vs Sotorasib(no IO),Broad_Hepatotoxicity,162,45,27.78,3298,396,12.01,2.82,1.97,4.04,1.667e-07
+Fisher_DDI,Global,Adagrasib+IO vs Adagrasib(no IO),Broad_Hepatotoxicity,72,7,9.72,1047,19,1.81,5.83,2.36,14.36,8.364e-04
+Fisher_DDI,Global,Sotorasib+IO vs Adagrasib+IO,Broad_Hepatotoxicity,162,45,27.78,72,7,9.72,3.57,1.52,8.37,1.990e-03
+Fisher_DDI,Global,Sotorasib+IO vs Sotorasib(no IO),Severe_Liver_Failure,162,20,12.35,3298,51,1.55,8.97,5.21,15.45,2.302e-11
+Fisher_DDI,Global,Adagrasib+IO vs Adagrasib(no IO),Severe_Liver_Failure,72,0,0.0,1047,3,0.29,2.06,0.11,40.23,1.000e+00
+Fisher_DDI,Global,Sotorasib+IO vs Adagrasib+IO,Severe_Liver_Failure,162,20,12.35,72,0,0.0,20.86,1.24,349.84,6.187e-04
+Fisher_DDI,Global,Sotorasib+IO vs Sotorasib(no IO),Pneumonitis_ILD,162,13,8.02,3298,51,1.55,5.55,2.96,10.44,5.262e-06
+Fisher_DDI,Global,Adagrasib+IO vs Adagrasib(no IO),Pneumonitis_ILD,72,12,16.67,1047,12,1.15,17.25,7.44,40.01,2.953e-09
+Fisher_DDI,Global,Sotorasib+IO vs Adagrasib+IO,Pneumonitis_ILD,162,13,8.02,72,12,16.67,0.44,0.19,1.01,6.529e-02
+Fisher_DDI,Global,Sotorasib(no IO) vs Adagrasib(no IO),Broad_Hepatotoxicity,3298,396,12.01,1047,19,1.81,7.38,4.63,11.76,4.161e-29
+Fisher_DDI,Global,Sotorasib(no IO) vs Adagrasib(no IO),Severe_Liver_Failure,3298,51,1.55,1047,3,0.29,5.47,1.7,17.55,5.859e-04
+Fisher_DDI,Global,Sotorasib(no IO) vs Adagrasib(no IO),Pneumonitis_ILD,3298,51,1.55,1047,12,1.15,1.35,0.72,2.55,4.575e-01
+Fisher_DDI,Global,Sotorasib(no IO) vs Adagrasib(no IO),Nephrotoxicity_AKI,3298,50,1.52,1047,78,7.45,0.19,0.13,0.27,2.117e-19
+Fisher_DDI,Global,Sotorasib(no IO) vs Adagrasib(no IO),QTc_TdP,3298,12,0.36,1047,17,1.62,0.22,0.11,0.46,6.997e-05
+Fisher_DDI,Global,Sotorasib(no IO) vs Adagrasib(no IO),Diarrhea_Colitis,3298,346,10.49,1047,137,13.09,0.78,0.63,0.96,2.387e-02
+Fisher_DDI,Global,Sotorasib vs Adagrasib (PPI/H2 Leakage),PPI_H2_CoReporting,3460,147,4.25,1119,101,9.03,0.45,0.34,0.58,7.611e-09
+Fisher_DDI,Global,Sotorasib+PPI/H2 vs Sotorasib(no PPI),Drug_Ineffective_Prog,147,1,0.68,3313,414,12.5,0.05,0.01,0.34,1.702e-07
+Fisher_DDI,Global,Adagrasib+QTc_Drugs vs Adagrasib(no QTc),QTc_TdP,61,3,4.92,1058,14,1.32,3.86,1.08,13.8,6.070e-02
+Fisher_DDI,Global,Sotorasib+QTc_Drugs vs Sotorasib(no QTc),QTc_TdP,79,2,2.53,3381,10,0.3,8.76,1.89,40.64,2.929e-02
+Fisher_DDI,NSCLC,Sotorasib+IO vs Sotorasib(no IO),Broad_Hepatotoxicity,132,42,31.82,1796,280,15.59,2.53,1.71,3.72,8.973e-06
+Fisher_DDI,NSCLC,Adagrasib+IO vs Adagrasib(no IO),Broad_Hepatotoxicity,60,6,10.0,570,15,2.63,4.11,1.53,11.03,1.012e-02
+Fisher_DDI,NSCLC,Sotorasib+IO vs Adagrasib+IO,Broad_Hepatotoxicity,132,42,31.82,60,6,10.0,4.2,1.67,10.53,1.078e-03
+Fisher_DDI,NSCLC,Sotorasib+IO vs Sotorasib(no IO),Severe_Liver_Failure,132,20,15.15,1796,31,1.73,10.17,5.62,18.41,1.602e-11
+Fisher_DDI,NSCLC,Adagrasib+IO vs Adagrasib(no IO),Severe_Liver_Failure,60,0,0.0,570,1,0.18,3.14,0.13,77.88,1.000e+00
+Fisher_DDI,NSCLC,Sotorasib+IO vs Adagrasib+IO,Severe_Liver_Failure,132,20,15.15,60,0,0.0,22.05,1.31,370.95,5.336e-04
+Fisher_DDI,NSCLC,Sotorasib+IO vs Sotorasib(no IO),Pneumonitis_ILD,132,7,5.3,1796,36,2.0,2.74,1.19,6.28,2.427e-02
+Fisher_DDI,NSCLC,Adagrasib+IO vs Adagrasib(no IO),Pneumonitis_ILD,60,10,16.67,570,7,1.23,16.09,5.87,44.09,3.402e-07
+Fisher_DDI,NSCLC,Sotorasib+IO vs Adagrasib+IO,Pneumonitis_ILD,132,7,5.3,60,10,16.67,0.28,0.1,0.78,1.432e-02
+Fisher_DDI,NSCLC,Sotorasib(no IO) vs Adagrasib(no IO),Broad_Hepatotoxicity,1796,280,15.59,570,15,2.63,6.83,4.03,11.59,3.363e-20
+Fisher_DDI,NSCLC,Sotorasib(no IO) vs Adagrasib(no IO),Severe_Liver_Failure,1796,31,1.73,570,1,0.18,9.99,1.36,73.37,2.785e-03
+Fisher_DDI,NSCLC,Sotorasib(no IO) vs Adagrasib(no IO),Pneumonitis_ILD,1796,36,2.0,570,7,1.23,1.65,0.73,3.72,2.814e-01
+Fisher_DDI,NSCLC,Sotorasib(no IO) vs Adagrasib(no IO),Nephrotoxicity_AKI,1796,34,1.89,570,51,8.95,0.2,0.13,0.31,6.467e-13
+Fisher_DDI,NSCLC,Sotorasib(no IO) vs Adagrasib(no IO),QTc_TdP,1796,2,0.11,570,11,1.93,0.06,0.01,0.26,7.040e-06
+Fisher_DDI,NSCLC,Sotorasib(no IO) vs Adagrasib(no IO),Diarrhea_Colitis,1796,230,12.81,570,93,16.32,0.75,0.58,0.98,3.577e-02
+Fisher_DDI,NSCLC,Sotorasib vs Adagrasib (PPI/H2 Leakage),PPI_H2_CoReporting,1928,115,5.96,630,77,12.22,0.46,0.34,0.62,8.280e-07
+Fisher_DDI,NSCLC,Sotorasib+PPI/H2 vs Sotorasib(no PPI),Drug_Ineffective_Prog,115,0,0.0,1813,64,3.53,0.12,0.01,1.91,3.017e-02
+Fisher_DDI,NSCLC,Adagrasib+QTc_Drugs vs Adagrasib(no QTc),QTc_TdP,40,3,7.5,590,8,1.36,5.9,1.5,23.16,2.743e-02
+Fisher_DDI,NSCLC,Sotorasib+QTc_Drugs vs Sotorasib(no QTc),QTc_TdP,48,1,2.08,1880,1,0.05,39.98,2.46,648.9,4.919e-02
+Fisher_DDI,Global,Adagrasib+Cetux vs Sotorasib+Panit,Diarrhea_Colitis,54,7,12.96,154,13,8.44,1.62,0.61,4.29,4.200e-01
+Fisher_DDI,Global,Adagrasib+Cetux vs Sotorasib+Panit,Severe_Rash_SCAR,54,3,5.56,154,25,16.23,0.3,0.09,1.05,6.228e-02
+Fisher_DDI,Global,Adagrasib+Cetux vs Sotorasib+Panit,Broad_Hepatotoxicity,54,0,0.0,154,11,7.14,0.11,0.01,1.98,6.995e-02
+Fisher_DDI,Global,Adagrasib+Cetux vs Sotorasib+Panit,Nephrotoxicity_AKI,54,12,22.22,154,3,1.95,14.38,3.88,53.33,8.112e-06
+Fisher_DDI,Global,Adagrasib+Cetux vs Adagrasib(no Cetux),Diarrhea_Colitis,54,7,12.96,1065,145,13.62,0.94,0.42,2.13,1.000e+00
+Fisher_DDI,Global,Sotorasib+Panit vs Sotorasib(no Panit),Diarrhea_Colitis,154,13,8.44,3306,362,10.95,0.75,0.42,1.34,4.250e-01
+Fisher_DDI,Global,Adagrasib+Cetux vs Adagrasib(no Cetux),Severe_Rash_SCAR,54,3,5.56,1065,42,3.94,1.43,0.43,4.78,4.746e-01
+Fisher_DDI,Global,Sotorasib+Panit vs Sotorasib(no Panit),Severe_Rash_SCAR,154,25,16.23,3306,49,1.48,12.88,7.71,21.51,1.294e-16
+Case_Audit,Global_Dedup,Sotorasib_Broad_Hepatotoxicity,death=10.2%|hosp=24.8%|NSCLC_rep=74.0%|NSCLC_entry=73.0%|steroid=4.8%|IO=10.8%,400,41,10.2,187,99,24.8,88,296,292,45.0-175.0
+Case_Audit,Global_Dedup,Sotorasib_Severe_Liver_Failure,death=8.5%|hosp=40.8%|NSCLC_rep=71.8%|NSCLC_entry=69.0%|steroid=2.8%|IO=28.2%,71,6,8.5,51,29,40.8,48,51,49,39.0-105.0
+Case_Audit,Global_Dedup,Sotorasib_IO_Broad_Hepatotoxicity,death=8.9%|hosp=31.1%|NSCLC_rep=93.3%|NSCLC_entry=84.4%|steroid=8.9%|IO=100.0%,45,4,8.9,29,14,31.1,39,42,38,39.0-88.0
+Case_Audit,Global_Dedup,Adagrasib_Broad_Hepatotoxicity,death=11.5%|hosp=50.0%|NSCLC_rep=80.8%|NSCLC_entry=80.8%|steroid=19.2%|IO=26.9%,26,3,11.5,19,13,50.0,27,21,21,19.0-98.0
+Case_Audit,Global_Dedup,Adagrasib_Nephrotoxicity_AKI,death=9.2%|hosp=63.3%|NSCLC_rep=72.4%|NSCLC_entry=67.3%|steroid=22.4%|IO=20.4%,98,9,9.2,69,62,63.3,52,71,66,20.0-132.0
+Case_Audit,Global_Dedup,Adagrasib_QTc_TdP,death=11.8%|hosp=47.1%|NSCLC_rep=64.7%|NSCLC_entry=64.7%|steroid=17.6%|IO=0.0%,17,2,11.8,13,8,47.1,50,11,11,10.0-100.5
+Case_Audit,Global_Dedup,Sotorasib_Pneumonitis_ILD,death=23.4%|hosp=28.1%|NSCLC_rep=67.2%|NSCLC_entry=53.1%|steroid=7.8%|IO=20.3%,64,15,23.4,15,18,28.1,110,43,34,37.0-214.0
+Case_Audit,Global_Dedup,Adagrasib_Pneumonitis_ILD,death=25.0%|hosp=66.7%|NSCLC_rep=70.8%|NSCLC_entry=70.8%|steroid=4.2%|IO=50.0%,24,6,25.0,11,16,66.7,67,17,17,61.0-133.0
