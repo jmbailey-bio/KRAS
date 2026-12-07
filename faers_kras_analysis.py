@@ -3,9 +3,9 @@
 2. Complete raw JSON download of ALL sotorasib and adagrasib FAERS reports enabling:
    - Strict patient.drug[] entry-level suspect filtering (drugcharacterization == '1' bound directly to target drug entry)
    - Strict entry-level indication binding (NSCLC and CRC)
-   - Graph Union-Find patient/case-level deduplication collapsing reportduplicate.duplicatenumb/companynumb chains AND identical demographic/date/PT fingerprints
+   - Strictly order-invariant pairwise Graph Union-Find patient/case-level deduplication collapsing reportduplicate.duplicatenumb/companynumb chains AND identical demographic/date/PT fingerprints (with inline forward-vs-reversed invariance unit test)
    - Strictly disjoint head-to-head comparator arms (programmatically asserting zero shared patient clusters)
-   - Dated sequential IO -> KRASi exposure auditing (IO stop <= KRASi start, <=90d vs >90d, vs undated co-reports)
+   - Dated sequential IO -> KRASi exposure auditing strictly separating prior IO (<=90d vs >90d), confirmed overlapping exposure, post-KRASi IO, missing-stop-date indeterminate cases, and undated co-reports
    - Before-vs-after duplicate-forensics sensitivity table demonstrating collapse of artifactual DDIs (Adagrasib+IO ILD, Adagrasib+QTc)
    - Verbatim 2026 FDA labeling cross-check (LUMAKRAS Nov 3, 2026; KRAZATI Aug 31, 2026 with Sep 1, 2026 CRC withdrawal).
 """
@@ -366,9 +366,13 @@ def extract_duplicate_ids(rec: dict) -> list[str]:
 
 
 def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
-    """Collapse safetyreportid versions, reportduplicate/companynumb chains, and identical demographic/date/PT fingerprints via Union-Find."""
+    """Collapse safetyreportid versions, reportduplicate/companynumb chains, and identical demographic/date/PT fingerprints via strictly order-invariant pairwise Union-Find."""
+    # Sort deterministically by (safetyreportid, safetyreportversion) before deduplicating versions
     by_sid = {}
-    for rec in records:
+    for rec in sorted(
+        records,
+        key=lambda r: (str(r.get("safetyreportid") or ""), int(r.get("safetyreportversion") or 0)),
+    ):
         sid = str(rec.get("safetyreportid") or "")
         if not sid:
             continue
@@ -388,17 +392,21 @@ def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
     def union(a, b):
         ra, rb = find(a), find(b)
         if ra != rb:
-            parent[rb] = ra
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
 
     key_to_sids = defaultdict(list)
     pts_by_sid = {}
-    for sid, rec in by_sid.items():
+    for sid in sids:
+        rec = by_sid[sid]
         pat = rec.get("patient", {})
         pts = tuple(sorted({str(r.get("reactionmeddrapt") or "").upper() for r in pat.get("reaction", []) if r.get("reactionmeddrapt")}))
         pts_by_sid[sid] = set(pts)
 
         # Tier 1: Exact cross-manufacturer / agency duplicate IDs (reportduplicate.duplicatenumb & companynumb)
-        for did in extract_duplicate_ids(rec):
+        for did in sorted(set(extract_duplicate_ids(rec))):
             key_to_sids[("DUP", did)].append(sid)
 
         cc = str(rec.get("occurcountry") or "").strip().upper()
@@ -415,34 +423,40 @@ def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
 
         # Tier 2: (country, sex, age, weight, target_drug_startdate) + >=1 shared PT
         if cc and sex and (age or wt) and kras_starts:
-            for ks in kras_starts:
+            for ks in sorted(kras_starts):
                 key_to_sids[("FP_CC_DT", cc, sex, age, wt, ks)].append(sid)
         # Tier 3: (country, sex, exact weight, target_drug_startdate) + >=1 shared PT (catches omitted-age Mirati+Merck Belgian case)
         if cc and sex and wt and kras_starts:
-            for ks in kras_starts:
+            for ks in sorted(kras_starts):
                 key_to_sids[("FP_WT_DT", cc, sex, wt, ks)].append(sid)
         # Tier 4: Cross-country exact-startdate + demographics (sex, age, weight, target_drug_startdate) + >=2 shared PTs (catches DE/US Lilly follow-ups)
         if sex and age and wt and kras_starts:
-            for ks in kras_starts:
+            for ks in sorted(kras_starts):
                 key_to_sids[("FP_XCC_DT", sex, age, wt, ks)].append(sid)
         # Tier 5: Exact (country, sex, age, weight, full sorted PT set >= 2) when startdate missing on a follow-up copy
         if cc and sex and age and wt and len(pts) >= 2:
             key_to_sids[("FP_PTS", cc, sex, age, wt, pts)].append(sid)
 
-    for k, slist in key_to_sids.items():
+    # Strictly pairwise Union-Find within every fingerprint bucket -> mathematically invariant to input order
+    for k, slist in sorted(key_to_sids.items()):
         if len(slist) <= 1:
             continue
-        base_s = slist[0]
-        base_pts = pts_by_sid[base_s]
-        for other in slist[1:]:
-            if k[0] == "DUP":
+        if k[0] == "DUP":
+            base_s = slist[0]
+            for other in slist[1:]:
                 union(base_s, other)
-            elif k[0] == "FP_XCC_DT":
-                if len(base_pts & pts_by_sid[other]) >= 2:
-                    union(base_s, other)
-            else:
-                if base_pts & pts_by_sid[other]:
-                    union(base_s, other)
+        elif k[0] == "FP_XCC_DT":
+            for i in range(len(slist)):
+                pi = pts_by_sid[slist[i]]
+                for j in range(i + 1, len(slist)):
+                    if len(pi & pts_by_sid[slist[j]]) >= 2:
+                        union(slist[i], slist[j])
+        else:
+            for i in range(len(slist)):
+                pi = pts_by_sid[slist[i]]
+                for j in range(i + 1, len(slist)):
+                    if pi & pts_by_sid[slist[j]]:
+                        union(slist[i], slist[j])
 
     clusters = defaultdict(list)
     for sid in sids:
@@ -592,6 +606,55 @@ def deduplicate_patients(records: list[dict]) -> tuple[list[dict], dict]:
     return patients, dedup_meta
 
 
+def verify_dedup_order_invariance(records: list[dict], expected_patients: list[dict] | None = None) -> dict:
+    """Unit test asserting deduplicate_patients produces identical cluster counts and exact cluster partitions on forward vs reversed inputs."""
+    p_fwd, m_fwd = deduplicate_patients(records)
+    p_rev, m_rev = deduplicate_patients(list(reversed(records)))
+    sets_fwd = {tuple(sorted(p["sids"])) for p in p_fwd}
+    sets_rev = {tuple(sorted(p["sids"])) for p in p_rev}
+    assert len(p_fwd) == len(p_rev), f"Order-invariance count mismatch: fwd={len(p_fwd)} vs rev={len(p_rev)}"
+    assert sets_fwd == sets_rev, (
+        f"Order-invariance partition mismatch: fwd-rev={sets_fwd - sets_rev}, rev-fwd={sets_rev - sets_fwd}"
+    )
+    if expected_patients is not None:
+        sets_exp = {tuple(sorted(p["sids"])) for p in expected_patients}
+        assert sets_fwd == sets_exp, "Dedup result diverged from expected_patients partition"
+    return {
+        "order_invariant": True,
+        "forward_clusters": len(p_fwd),
+        "reversed_clusters": len(p_rev),
+        "exact_cluster_set_match": True,
+        "duplicate_reports_collapsed": m_fwd["duplicate_reports_collapsed"],
+    }
+
+
+def classify_io_timing(st, en, io_start, io_end) -> tuple[str, int | None]:
+    """Strictly separate dated prior IO, confirmed overlapping exposure, post-KRASi IO, and missing-stop-date indeterminate cases."""
+    # (i) Dated prior IO: IO stopped on or before KRASi started
+    if st and io_end and io_end <= st:
+        gap = (st - io_end).days
+        return ("seq_le90d" if gap <= 90 else "seq_gt90d"), gap
+    # (iii) KRASi stopped strictly before IO started (post-KRASi IO)
+    if en and io_start and en < io_start:
+        return "post_krasi", None
+    # (ii) Confirmed concurrent/overlapping exposure: proven shared calendar date in both dated intervals
+    if st and (
+        (io_start and io_start == st)
+        or (io_start and io_end and io_start <= st <= io_end)
+        or (en and io_start and st <= io_start <= en)
+        or (en and io_end and st <= io_end <= en)
+    ):
+        return "confirmed_concurrent", None
+    # (iv) IO started before KRASi with missing IO stop date (indeterminate prior washout vs overlap)
+    if st and io_start and io_end is None and io_start < st:
+        return "prior_missing_io_stop", None
+    # (v) KRASi started before IO with missing KRASi stop date (indeterminate overlap vs post-KRASi)
+    if st and en is None and ((io_start and io_start > st) or (io_start is None and io_end and io_end > st)):
+        return "after_start_missing_krasi_stop", None
+    # (vi) Undated / insufficient dates
+    return "undated", None
+
+
 def summarize_patient_series(label: str, drug_name: str, group: list[dict]) -> dict:
     n = len(group)
     deaths = sum(1 for p in group if p["death"])
@@ -604,7 +667,7 @@ def summarize_patient_series(label: str, drug_name: str, group: list[dict]) -> d
     raw_reports_collapsed = sum(p["n_reps"] for p in group) - n
 
     durations = []
-    seq_le90 = seq_gt90 = conc_or_post = undated_io = 0
+    seq_le90 = seq_gt90 = confirmed_conc = post_krasi = prior_no_iostop = after_no_krasstop = undated_io = 0
     io_gaps = []
     pt_counter = Counter()
     ind_counter = Counter()
@@ -624,18 +687,21 @@ def summarize_patient_series(label: str, drug_name: str, group: list[dict]) -> d
                 if 0 <= delta <= 1825:
                     durations.append(delta)
         if p["has_io"]:
-            if st and p["io_end"]:
-                gap = (st - p["io_end"]).days
-                if gap >= 0:
-                    io_gaps.append(gap)
-                    if gap <= 90:
-                        seq_le90 += 1
-                    else:
-                        seq_gt90 += 1
-                else:
-                    conc_or_post += 1
-            elif st and p["io_start"]:
-                conc_or_post += 1
+            cat, gap = classify_io_timing(st, en, p["io_start"], p["io_end"])
+            if cat == "seq_le90d":
+                seq_le90 += 1
+                io_gaps.append(gap)
+            elif cat == "seq_gt90d":
+                seq_gt90 += 1
+                io_gaps.append(gap)
+            elif cat == "confirmed_concurrent":
+                confirmed_conc += 1
+            elif cat == "post_krasi":
+                post_krasi += 1
+            elif cat == "prior_missing_io_stop":
+                prior_no_iostop += 1
+            elif cat == "after_start_missing_krasi_stop":
+                after_no_krasstop += 1
             else:
                 undated_io += 1
 
@@ -663,7 +729,10 @@ def summarize_patient_series(label: str, drug_name: str, group: list[dict]) -> d
         "io_coreg_pct": round(100.0 * io_n / n, 1) if n else 0.0,
         "io_dated_seq_le90d": seq_le90,
         "io_dated_seq_gt90d": seq_gt90,
-        "io_concurrent_or_overlap": conc_or_post,
+        "io_confirmed_concurrent": confirmed_conc,
+        "io_post_krasi": post_krasi,
+        "io_prior_missing_io_stop": prior_no_iostop,
+        "io_after_start_missing_krasi_stop": after_no_krasstop,
         "io_undated": undated_io,
         "io_median_washout_days": round(statistics.median(io_gaps), 1) if io_gaps else None,
         "duration_n_with_dates": len(durations),
@@ -750,15 +819,20 @@ def main():
         print()
     save_count_cache()
 
-    # 2. Download ALL sotorasib + adagrasib reports -> Entry-level suspect + Patient-level Union-Find deduplication
+    # 2. Download ALL sotorasib + adagrasib reports -> Entry-level suspect + Order-invariant Patient-level Union-Find deduplication
     soto_raw = download_all_drug_reports("sotorasib")
     ada_raw = download_all_drug_reports("adagrasib")
-    patients, dedup_meta = deduplicate_patients(soto_raw + ada_raw)
+    combined_raw = soto_raw + ada_raw
+    patients, dedup_meta = deduplicate_patients(combined_raw)
+    invariance_check = verify_dedup_order_invariance(combined_raw, expected_patients=patients)
+    dedup_meta["order_invariance_unit_test"] = invariance_check
     print(
-        f"=== PATIENT-LEVEL UNION-FIND DEDUPLICATION ===\n"
+        f"=== PATIENT-LEVEL PAIRWISE UNION-FIND DEDUPLICATION ===\n"
         f"  Unique safetyreportids: {dedup_meta['total_unique_safetyreportids']} -> "
         f"Unique patients: {dedup_meta['total_unique_patient_clusters']} "
         f"(collapsed {dedup_meta['duplicate_reports_collapsed']} duplicate reports)\n"
+        f"  Order-invariance unit test (fwd vs rev): PASS "
+        f"(fwd={invariance_check['forward_clusters']} == rev={invariance_check['reversed_clusters']}, exact partition match)\n"
         f"  Top collapsed clusters: {dedup_meta['top_collapsed_clusters'][:6]}\n"
     )
 
@@ -949,7 +1023,7 @@ def main():
          "10-copy FR-AFSSAPS-PS20221761 collapsed; signal REMAINS strongly significant"),
         ("Sotorasib+IO vs Adagrasib+IO [NSCLC]", "Hepatotoxicity_DILI_Cluster",
          naive_filter("sotorasib", True, need_io=True), naive_filter("adagrasib", True, need_io=True),
-         "10-copy FR-AFSSAPS-PS20221761 collapsed + disjoint arms; persists globally & NSCLC"),
+         "10-copy FR-AFSSAPS-PS20221761 collapsed + disjoint arms; becomes borderline (p > 0.05) after deduplication in NSCLC and Global"),
         ("Adagrasib+Cetux vs Sotorasib+Panit [Global]", "Nephrotoxicity_AKI",
          naive_filter("adagrasib", False, need_cetux=True), naive_filter("sotorasib", False, need_panit=True),
          "Collapsed CH 54F char=3 (3x), DE/US 78F Lilly (2x), removed RCC/PDAC in CRC stratum"),
@@ -1004,7 +1078,9 @@ def main():
             f"  {ca['audit_label']:34s} | n={ca['n_unique_patients']:3d} (-{ca['duplicate_reports_collapsed']:2d} dup) | "
             f"death={ca['death_n']:2d} ({ca['death_pct']:4.1f}%) | hosp={ca['hosp_n']:3d} ({ca['hosp_pct']:4.1f}%) | "
             f"NSCLC_ent={ca['drug_entry_level_nsclc_pct']:4.1f}% | IO={ca['io_coreg_n']:2d} "
-            f"(seq<=90d={ca['io_dated_seq_le90d']}, >90d={ca['io_dated_seq_gt90d']}, conc={ca['io_concurrent_or_overlap']}, und={ca['io_undated']}) | "
+            f"(seq<=90d={ca['io_dated_seq_le90d']}, >90d={ca['io_dated_seq_gt90d']}, conc={ca['io_confirmed_concurrent']}, "
+            f"post_kras={ca['io_post_krasi']}, prior_no_iostop={ca['io_prior_missing_io_stop']}, "
+            f"after_no_krasstop={ca['io_after_start_missing_krasi_stop']}, und={ca['io_undated']}) | "
             f"dur={ca['median_start_to_stop_or_receipt_days']}d (IQR {ca['duration_iqr_days']}, n={ca['duration_n_with_dates']}/{ca['n_unique_patients']})"
         )
         csv_rows.append({
@@ -1014,7 +1090,10 @@ def main():
             "endpoint": (
                 f"death={ca['death_pct']}%|hosp={ca['hosp_pct']}%|NSCLC_rep={ca['report_level_nsclc_pct']}%|"
                 f"NSCLC_entry={ca['drug_entry_level_nsclc_pct']}%|steroid={ca['steroid_coreg_pct']}%|"
-                f"IO={ca['io_coreg_pct']}%|seq<=90d={ca['io_dated_seq_le90d']}|seq>90d={ca['io_dated_seq_gt90d']}|undated={ca['io_undated']}"
+                f"IO={ca['io_coreg_pct']}%|seq<=90d={ca['io_dated_seq_le90d']}|seq>90d={ca['io_dated_seq_gt90d']}|"
+                f"conc={ca['io_confirmed_concurrent']}|post_kras={ca['io_post_krasi']}|"
+                f"prior_no_iostop={ca['io_prior_missing_io_stop']}|after_no_krasstop={ca['io_after_start_missing_krasi_stop']}|"
+                f"undated={ca['io_undated']}"
             ),
             "group1_n": ca["n_unique_patients"],
             "group1_events": ca["death_n"],

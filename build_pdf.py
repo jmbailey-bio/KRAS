@@ -40,12 +40,12 @@ FIGURE_CAPTIONS = {
         "Figure 2. OpenFDA FAERS API Report-Level Comparators, Patient-Deduplicated Entry-Suspect DDIs, and Cross-Manufacturer Duplicate Forensics. "
         "(A) NSCLC-stratified API report-level ROR (95% CI, log scale; N = 186,636; OpenFDA flattened array) across six NSCLC therapies "
         "showing hepatic (sotorasib Broad Hepatotoxicity 16.70%, ROR 3.99) vs. renal/QTc (adagrasib AKI 11.27%, ROR 2.86; QTc/TdP 1.75%, ROR 4.73) "
-        "divergence, with inward truncation arrowheads on left CIs < 0.095. (B) Strictly patient-deduplicated (Union-Find collapsing 172 cross-manufacturer "
-        "duplicates across 4,586 reports), entry-level suspect (drugcharacterization == 1), disjoint Fisher exact DDIs confirming surviving "
-        "Sotorasib + IO Hepatotoxicity / DILI Cluster (11.90% vs. 1.78%, OR 7.45, p = 8.8e−06; disjoint vs. Adagrasib + IO OR 9.55†, p = 0.060), "
-        "balanced Adagrasib + IO Broad Hepatotoxicity (17.14% vs. 2.79%, p = 9.4e−04), non-IO liver vs. AKI/QTc orthogonality, relative PPI/H2 "
-        "co-reporting reduction (5.50% vs. 11.48%), and CRC-entry anti-EGFR AKI (12.50% vs. 1.87%, p = 0.043), alongside the shaded bottom forensics "
-        "band documenting complete nullification of naive Adagrasib + IO ILD (p = 1.00) and Adagrasib + QTc (p = 0.426) duplicate artifacts."
+        "divergence, with inward truncation arrowheads on left CIs < 0.095. (B) Strictly order-invariant patient-deduplicated (pairwise Union-Find collapsing 174 cross-manufacturer "
+        "duplicates across 4,586 reports into 4,412 unique patients), entry-level suspect (drugcharacterization == 1), disjoint Fisher exact DDIs confirming surviving "
+        "Sotorasib + IO Hepatotoxicity / DILI Cluster (11.90% vs. 1.78%, OR 7.45, p = 8.8e−06; disjoint vs. Adagrasib + IO OR 9.25†, p = 0.059), "
+        "balanced Adagrasib + IO Broad Hepatotoxicity (14.71% vs. 2.79%, p = 4.5e−03), non-IO liver vs. AKI/QTc orthogonality, relative PPI/H2 "
+        "co-reporting reduction (5.50% vs. 11.50%), and CRC-entry anti-EGFR AKI (12.50% vs. 1.87%, p = 0.043), alongside the shaded bottom forensics "
+        "band documenting complete nullification of naive Adagrasib + IO ILD (disjoint p = 0.668; within-adagrasib p = 0.095) and Adagrasib + QTc (p = 0.426) duplicate artifacts."
     ),
     "figures/Figure3_KRAS_3D_SwitchII_and_Degrader_Map.png": (
         "Figure 3. Experimental 1.01–2.19 Å KRAS vs. CypA Surface Lysine Accessibility Map and In-Silico RDKit Physicochemical Space. "

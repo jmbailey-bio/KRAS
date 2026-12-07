@@ -124,8 +124,8 @@ def in_silico_physchem_tier(mw, clogp, tpsa, bas_n, series, e3_ligase):
     return "Moderate-MW G12D CRBN Blueprint (BasN=2; C30 Diastereomers)"
 
 
-def verify_protac_exit_standalone(mol, pid: str, ccd: str, expected_exit: str) -> str:
-    """Verify strictly from the official RCSB CCD warhead SMILES (and optional cached mmCIF cross-check) that linker attaches ONLY at expected_exit."""
+def verify_protac_exit_standalone(mol, pid: str, ccd: str, expected_exit: str, check_cif: bool = True) -> str:
+    """Verify strictly from official RCSB CCD warhead SMILES (with useChirality=True, exact bond-order/aromaticity preservation, induced-subgraph integrity, and optional cached mmCIF cross-check) that linker attaches ONLY at expected_exit."""
     warhead_smi, exit_smarts, spec_exit = WARHEAD_EXIT_SPECS[(pid, ccd)]
     assert spec_exit == expected_exit, f"Spec exit {spec_exit} != CSV exit {expected_exit}"
     wh_mol = Chem.MolFromSmiles(warhead_smi)
@@ -135,37 +135,55 @@ def verify_protac_exit_standalone(mol, pid: str, ccd: str, expected_exit: str) -
     assert len(em) == 1, f"Expected unique exit atom match for {pid}/{ccd}, got {len(em)}"
     exit_idx = em[0][0]
 
-    # Single-bond topological embedding check so amide/ether attachment on exit atom preserves full heavy-atom warhead graph
-    def to_single_graph(m):
-        rw = Chem.RWMol(m)
-        for b in rw.GetBonds():
-            b.SetBondType(Chem.BondType.SINGLE)
-            b.SetIsAromatic(False)
-        for a in rw.GetAtoms():
-            a.SetIsAromatic(False)
-        return rw.GetMol()
+    # Strict chiral + exact bond-order/aromaticity warhead embedding check
+    matches = mol.GetSubstructMatches(wh_mol, useChirality=True)
+    assert matches, f"Chiral/bond-order warhead graph for {pid}/{ccd} not preserved in PROTAC"
 
-    wh_g = to_single_graph(wh_mol)
-    p_g = to_single_graph(mol)
-    matches = p_g.GetSubstructMatches(wh_g)
-    assert matches, f"Warhead graph for {pid}/{ccd} not embedded in PROTAC"
-    best_attached = None
+    wh_bond_pairs = {
+        (min(wb.GetBeginAtomIdx(), wb.GetEndAtomIdx()), max(wb.GetBeginAtomIdx(), wb.GetEndAtomIdx()))
+        for wb in wh_mol.GetBonds()
+    }
+    valid_attached = []
     for match in matches:
+        # Verify exact bond order and aromaticity on every embedded warhead bond
+        bonds_ok = True
+        for wb in wh_mol.GetBonds():
+            u, v = wb.GetBeginAtomIdx(), wb.GetEndAtomIdx()
+            pb = mol.GetBondBetweenAtoms(match[u], match[v])
+            if pb is None or pb.GetBondType() != wb.GetBondType() or pb.GetIsAromatic() != wb.GetIsAromatic():
+                bonds_ok = False
+                break
+        if not bonds_ok:
+            continue
+        # Verify induced subgraph (no extra bonds fused between warhead atoms) and collect linker exit indices
         mset = set(match)
+        idx_to_w = {p_i: w_i for w_i, p_i in enumerate(match)}
+        extra_internal = False
         attached = set()
         for w_i, p_i in enumerate(match):
-            for nb in p_g.GetAtomWithIdx(p_i).GetNeighbors():
-                if nb.GetIdx() not in mset:
+            for nb in mol.GetAtomWithIdx(p_i).GetNeighbors():
+                nb_i = nb.GetIdx()
+                if nb_i in mset:
+                    w_j = idx_to_w[nb_i]
+                    if (min(w_i, w_j), max(w_i, w_j)) not in wh_bond_pairs:
+                        extra_internal = True
+                        break
+                else:
                     attached.add(w_i)
-        if best_attached is None or len(attached) < len(best_attached):
-            best_attached = attached
+            if extra_internal:
+                break
+        if not extra_internal:
+            valid_attached.append(attached)
+
+    assert valid_attached, f"Exact bond-order/induced warhead subgraph failed for {pid}/{ccd}"
+    best_attached = min(valid_attached, key=len)
     assert best_attached == {exit_idx}, (
         f"Standalone exit-atom mismatch for {pid}/{ccd}: attached at warhead idx {best_attached}, expected {{{exit_idx}}}"
     )
 
-    # Optional cross-check against cached mmCIF coordinates when present
+    # Optional cross-check against cached mmCIF heavy-atom 3D coordinates when present
     cif_p = BASE_DIR / ".cache" / "pdb" / f"{pid}.cif"
-    if cif_p.exists():
+    if check_cif and cif_p.exists():
         import pdb_kras_structure_sasa as sasa_mod
         _, lig = sasa_mod.parse_cif_complex(cif_p, ccd, "A", (), "A")
         rw = Chem.RWMol()
@@ -180,6 +198,16 @@ def verify_protac_exit_standalone(mol, pid: str, ccd: str, expected_exit: str) -
                 if d < max_b:
                     rw.AddBond(i, j, Chem.BondType.SINGLE)
         ref_g = rw.GetMol()
+
+        # Single-bond heavy-atom graph used ONLY for distance-derived mmCIF 3D coordinate cross-check
+        p_rw = Chem.RWMol(mol)
+        for b in p_rw.GetBonds():
+            b.SetBondType(Chem.BondType.SINGLE)
+            b.SetIsAromatic(False)
+        for a in p_rw.GetAtoms():
+            a.SetIsAromatic(False)
+        p_g = p_rw.GetMol()
+
         cmatches = p_g.GetSubstructMatches(ref_g)
         assert cmatches, f"mmCIF graph for {pid}/{ccd} not embedded in PROTAC"
         best_c = None
@@ -194,6 +222,45 @@ def verify_protac_exit_standalone(mol, pid: str, ccd: str, expected_exit: str) -
                 best_c = att
         assert best_c == {expected_exit}, f"mmCIF exit mismatch {best_c} != {{{expected_exit}}}"
     return expected_exit
+
+
+def run_validator_counterexample_tests() -> None:
+    """Inline unit tests proving verify_protac_exit_standalone rejects hydrogenated warheads, inverted stereocenters, and attachment regioisomers."""
+    counterexamples = [
+        (
+            "Hydrogenated warhead (reduced acrylamide C=C -> C-C on Sotorasib PROTAC-6)",
+            SOTO_CRBN_PROTAC.replace("C=CC(=O)", "CCC(=O)", 1),
+            "6OIM", "MOV", "C11",
+        ),
+        (
+            "Hydrogenated warhead (reduced alkyne C#C -> C=C on MRTX1133 PROTAC-1)",
+            (MRTX_PRE + "OCCOC" + VHL_AMIDE + MRTX_SUF).replace("C#Cc1", "C=Cc1", 1),
+            "7RPZ", "6IC", "C30",
+        ),
+        (
+            "Inverted warhead stereocenter (BI-2493 2-methylpiperazine C@H -> C@@H on PROTAC-3)",
+            (BI2493_PRE + "C(=O)COC" + VHL_AMIDE + BI2493_SUF).replace("C[C@H]1", "C[C@@H]1", 1),
+            "9IB5", "VU6", "N30",
+        ),
+        (
+            "Attachment regioisomer (linker shifted from BI-2493 N30 to C-methyl on PROTAC-4)",
+            f"C(C(=O)COCC(=O){CRBN_PIP})[C@H]1CNCCN1c2nccc(n2)c3c4c(on3)[C@@]5(CCC4)CCCc6c5c(c(s6)N)C#N",
+            "9IB5", "VU6", "N30",
+        ),
+    ]
+    print("\n=== RDKit STRICT CHIRALITY / BOND-ORDER / REGIOISOMER COUNTEREXAMPLE UNIT TESTS ===")
+    for label, bad_smi, pid, ccd, exp_exit in counterexamples:
+        bad_mol = Chem.MolFromSmiles(bad_smi)
+        assert bad_mol is not None, f"Invalid counterexample SMILES for {label}"
+        rejected = False
+        reason = ""
+        try:
+            verify_protac_exit_standalone(bad_mol, pid, ccd, exp_exit, check_cif=False)
+        except AssertionError as exc:
+            rejected = True
+            reason = str(exc)
+        assert rejected, f"Validator failed to reject counterexample: {label}"
+        print(f"  PASS [REJECTED]: {label} -> {reason}")
 
 
 def load_font(size: int, bold: bool = True):
@@ -277,7 +344,7 @@ def main():
         for r in csv.DictReader(f):
             sasa_exit_map[(r["pdb_id"], r["ligand_ccd"])] = (r["exit_atom"], float(r["exit_pct_exposed"]))
 
-    core_vhl  = Chem.MolFromSmiles("CC(C)(C)C(NC=O)C(=O)N1CC(O)CC1C(=O)NCc1ccc(-c2scnc2C)cc1")
+    core_vhl  = Chem.MolFromSmiles("CC(C)(C)[C@H](NC=O)C(=O)N1C[C@H](O)C[C@H]1C(=O)NCc1ccc(-c2scnc2C)cc1")
     core_crbn = Chem.MolFromSmiles("O=C1CCC(N2Cc3cc(N4CCNCC4)ccc3C2=O)C(=O)N1")
 
     rows, ref_cells, pro_cells = [], [], []
@@ -286,7 +353,7 @@ def main():
         mol = Chem.MolFromSmiles(smi)
         assert mol is not None, f"INVALID SMILES for {name}: {smi}"
         if "VHL" in e3:
-            assert mol.HasSubstructMatch(core_vhl), f"VHL core mismatch in {name}"
+            assert mol.HasSubstructMatch(core_vhl, useChirality=True), f"VHL chiral core mismatch in {name}"
         elif "CRBN" in e3:
             assert mol.HasSubstructMatch(core_crbn), f"CRBN core mismatch in {name}"
 
@@ -342,7 +409,8 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    print(f"\nSaved {len(rows)} validated compounds (6 standalone CCD-verified PROTACs) to {out_csv}")
+    print(f"\nSaved {len(rows)} validated compounds (6 standalone chiral/bond-order CCD-verified PROTACs) to {out_csv}")
+    run_validator_counterexample_tests()
 
     panel_a = compose_grid(ref_cells, ncols=4, cell_w=540, cell_h=370)
     panel_b = compose_grid(pro_cells, ncols=2, cell_w=1080, cell_h=430)
