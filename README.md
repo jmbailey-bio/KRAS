@@ -1,4 +1,4 @@
-# KRAS Verified AI Target-Triage: Mutation-Stratified Genomics, FAERS Duplicate Forensics & In-Silico Pan-KRAS PROTAC Blueprints
+# KRAS AI Target-Triage: Mutation-Stratified Genomics, FAERS Duplicate Forensics & In-Silico Pan-KRAS PROTAC Blueprints
 
 Not yet passed internal AI review.
 
@@ -26,7 +26,7 @@ Not yet passed internal AI review.
 
 ---
 
-## Reproducible Pipeline
+## Pipeline
 
 ```bash
 python3 depmap_kras_analysis.py          # -> depmap_kras_codependencies.csv
