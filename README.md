@@ -1,5 +1,7 @@
 # KRAS Verified AI Target-Triage: Mutation-Stratified Genomics, FAERS Duplicate Forensics & In-Silico Pan-KRAS PROTAC Blueprints
 
+Not yet passed internal AI review.
+
 **Author:** Jacob M. Bailey, Independent Researcher ([ORCID 0009-0000-6433-5772](https://orcid.org/0009-0000-6433-5772)) | **Zenodo DOI:** [10.5281/zenodo.24914126](https://doi.org/10.5281/zenodo.24914126)  
 **Target:** `KRAS` (`ENSG00000133703`, UniProt `P01116`, GTPase KRas)  
 **Preprint PDF:** [KRAS_Verified_AI_Target_Triage_Preprint.pdf](KRAS_Verified_AI_Target_Triage_Preprint.pdf) | **Manuscript:** [KRAS_Verified_AI_Target_Triage_Preprint.md](KRAS_Verified_AI_Target_Triage_Preprint.md)
